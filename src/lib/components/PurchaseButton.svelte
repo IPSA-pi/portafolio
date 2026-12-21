@@ -124,6 +124,67 @@
     // positive price is the paid offer, so a free file renders no paid row.
     const digitalListed = $derived(digitalPrice != null && digitalPrice > 0);
     const formattedDigitalPrice = $derived(digitalListed ? formatPrice(digitalPrice!, { compact }) : '');
+    const digitalFree = $derived(digitalPrice === 0);
+
+    // The free file: no Stripe, no cart, no setPendingCheckout. "Get" opens a
+    // dialog (same pattern as the ship-to one below) that asks for an address
+    // and posts it to /api/digital/free, which mails a link to the download
+    // page. The endpoint answers only `{ ok: true }` or `{ error }`; the
+    // download link itself never comes back here — the inbox is the way in.
+    const FREE_EMAIL_KEY = 'freefile:email:v1';
+    let freeDialog = $state<HTMLDialogElement | null>(null);
+    let freeInput = $state<HTMLInputElement | null>(null);
+    let freeEmail = $state('');
+    let freeState = $state<'idle' | 'sending' | 'sent' | 'error'>('idle');
+    let freeError = $state<string | null>(null);
+
+    function openFreeDialog() {
+        if (freeState !== 'sending') {
+            freeState = 'idle';
+            freeError = null;
+        }
+        if (!freeEmail) {
+            try {
+                freeEmail = localStorage.getItem(FREE_EMAIL_KEY) ?? '';
+            } catch {
+                // Storage blocked: the field just starts empty.
+            }
+        }
+        freeDialog?.showModal();
+        freeInput?.focus();
+    }
+
+    async function claimFree(e: SubmitEvent) {
+        e.preventDefault();
+        const email = freeEmail.trim();
+        if (freeState === 'sending' || !email) return;
+        freeState = 'sending';
+        freeError = null;
+        try {
+            localStorage.setItem(FREE_EMAIL_KEY, email);
+        } catch {
+            // Not remembering the address is fine.
+        }
+
+        try {
+            const response = await fetch('/api/digital/free', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ slug, email })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.ok) {
+                freeError = typeof data.error === 'string' && data.error ? data.error : null;
+                freeState = 'error';
+                return;
+            }
+            freeState = 'sent';
+        } catch (err) {
+            console.error('Free file claim error:', err);
+            freeError = null;
+            freeState = 'error';
+        }
+    }
 </script>
 
 <!-- This component only ever renders inside the lightbox, whose ground is black
@@ -155,6 +216,19 @@
         {:else}
             {label} · {formattedDigitalPrice}
         {/if}
+    </button>
+{/snippet}
+
+<!-- The free file's control: same outlined secondary style as the paid one,
+     but it opens the email dialog instead of going to Stripe. -->
+{#snippet freeButton(sizing: string, label: string)}
+    <button
+        type="button"
+        onclick={openFreeDialog}
+        aria-haspopup="dialog"
+        class="border border-white/30 {sizing} font-mono text-label uppercase text-white backdrop-blur-sm transition-all hover:border-white/60 active:scale-95"
+    >
+        {label}
     </button>
 {/snippet}
 
@@ -208,6 +282,16 @@
                 <p class="pointer-events-none select-none font-mono text-label tracking-[0.04em] text-white">Digital file</p>
                 {@render digitalButton('flex-none px-4 py-2', 'Get')}
             </div>
+        {:else if digitalFree}
+            <!-- "Free" sits where the paid row's price would be; it's a state,
+                 not a control, so it's plain text beside the outlined Get. -->
+            <div class="flex min-h-[2.625rem] items-center justify-between gap-3">
+                <p class="pointer-events-none select-none font-mono text-label tracking-[0.04em] text-white">Digital file</p>
+                <div class="flex flex-none items-center gap-3">
+                    <span class="pointer-events-none select-none font-mono text-label uppercase text-white/70">Free</span>
+                    {@render freeButton('flex-none px-4 py-2', 'Get')}
+                </div>
+            </div>
         {/if}
     </div>
 {:else}
@@ -246,7 +330,7 @@
             <!-- Originals ship to SHIPPING_COUNTRIES only; the file sells worldwide. So
                  where one is listed it's the first answer for a buyer abroad,
                  and the email route stays for the original itself. -->
-            {#if digitalListed}
+            {#if digitalListed || digitalFree}
                 <p class="max-w-[20rem] text-center font-mono text-label leading-snug text-white/60">Can’t ship to you? Get the digital file, or <a href="{internationalMailto(slug)}" class="pointer-events-auto underline underline-offset-2 hover:text-white">email me</a> for the original</p>
             {:else}
                 <a href="{internationalMailto(slug)}" class="pointer-events-auto font-mono text-label text-white/60 underline underline-offset-2 hover:text-white">Not shipping to your country? Email me</a>
@@ -256,8 +340,84 @@
         {#if digitalListed}
             {@render digitalButton('px-8 py-3.5')}
             <p class="text-center font-mono text-label uppercase leading-snug text-white/60">Instant download · available worldwide</p>
+        {:else if digitalFree}
+            {@render freeButton('px-8 py-3.5', 'Digital file · Free')}
+            <p class="text-center font-mono text-label uppercase leading-snug text-white/60">Sent by email · available worldwide</p>
         {/if}
     </div>
+{/if}
+
+<!-- Free-file step for Get. Same dialog conventions as the ship-to one below:
+     native modal (focus trap, Esc closes it, top layer), keydowns stopped so
+     Feed's window shortcuts (r, z, arrows, Esc) never see the typing, a click
+     on the backdrop closes it, theme tokens rather than the viewer's
+     white-on-black. Only rendered when there's a free file to claim. -->
+{#if digitalFree}
+    <dialog
+        bind:this={freeDialog}
+        onkeydown={(e) => e.stopPropagation()}
+        onclick={(e) => { if (e.target === e.currentTarget) freeDialog?.close(); }}
+        aria-labelledby="free-dialog-title-{slug}"
+        class="m-auto w-[min(92vw,26rem)] border border-line/15 bg-surface p-0 text-content backdrop:bg-black/75"
+    >
+        <div class="p-6">
+            <div class="flex items-start justify-between gap-4">
+                <h2 id="free-dialog-title-{slug}" class="text-title text-content">Get the digital file</h2>
+                <button
+                    type="button"
+                    onclick={() => freeDialog?.close()}
+                    class="-mr-2 -mt-2 p-2 text-content-dim transition-colors hover:text-content"
+                    aria-label="Close"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-5 w-5" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            {#if freeState === 'sent'}
+                <p role="status" class="mt-5 border-l-2 border-signal pl-3 font-body text-meta text-content">Check your inbox — the download link is on its way.</p>
+                <button
+                    type="button"
+                    onclick={() => freeDialog?.close()}
+                    class="mt-6 w-full bg-content py-3.5 font-mono text-label uppercase text-surface transition-all hover:bg-signal active:scale-[0.99]"
+                >
+                    Done
+                </button>
+            {:else}
+                <form class="mt-5" onsubmit={claimFree}>
+                    <label class="flex flex-col gap-2">
+                        <span class="font-mono text-label uppercase text-content-dim">Email</span>
+                        <input
+                            bind:this={freeInput}
+                            bind:value={freeEmail}
+                            type="email"
+                            name="email"
+                            autocomplete="email"
+                            inputmode="email"
+                            required
+                            maxlength="254"
+                            disabled={freeState === 'sending'}
+                            class="w-full border border-line/15 bg-surface px-3 py-2 font-mono text-meta text-content transition-colors focus:border-signal focus:outline-none disabled:opacity-60"
+                        />
+                    </label>
+                    <p class="mt-3 font-body text-meta text-content-dim">Your address is used only to send you the link.</p>
+
+                    {#if freeState === 'error'}
+                        <p role="alert" class="mt-4 border-l-2 border-alert pl-3 font-body text-meta text-content">{freeError ?? 'Something went wrong — please try again.'}</p>
+                    {/if}
+
+                    <button
+                        type="submit"
+                        disabled={freeState === 'sending'}
+                        class="mt-6 w-full bg-content py-3.5 font-mono text-label uppercase text-surface transition-all hover:bg-signal active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                        {freeState === 'sending' ? 'Sending…' : 'Send me the link'}
+                    </button>
+                </form>
+            {/if}
+        </div>
+    </dialog>
 {/if}
 
 <!-- Ship-to step for Buy. A native modal <dialog>: it traps focus, closes on

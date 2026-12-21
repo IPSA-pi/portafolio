@@ -263,6 +263,12 @@
     }
 
     function handleKeydown(e: KeyboardEvent) {
+        // Typing in a field (the free file's email, say) is never a shortcut:
+        // "r" in an address mustn't rotate, Escape belongs to the field's
+        // dialog. (PurchaseButton's dialogs also stop their keydowns; this
+        // covers any field that doesn't.)
+        const t = e.target;
+        if (t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
         // Escape backs out of the zoom first, then out of the viewer.
         if (e.key === 'Escape') { if (zoom > 1) resetZoom(); else close(); }
         else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') scrollToIndex(Math.min(currentIndex + 1, images.length - 1));
