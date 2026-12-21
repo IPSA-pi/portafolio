@@ -18,6 +18,12 @@
  *                duplicate Stripe price for drawings that already have one.
  *   --dry-run    print what would change; write nothing to Stripe or Supabase.
  *
+ * Price 0 means "make free": digital_price_cents = 0 and digital_stripe_price_id
+ * = null are written to Supabase first, then the drawing's Stripe digital price
+ * (if any) is deactivated. The Stripe product is kept (a later re-price reuses
+ * it) and nothing is created in Stripe. Free <=> master AND digital_price_cents = 0.
+ * With --unpriced, 0 only touches rows whose digital_price_cents is null.
+ *
  * Drawings with no digital_object_path (no master uploaded) are skipped with a
  * warning — there is nothing to sell. Sold drawings are NOT skipped: the
  * digital file is independent of whether the original is still available.
@@ -69,8 +75,8 @@ if ((!notebook && !all && !slug) || !rawPrice) {
 }
 
 const priceCents = Math.round(parseFloat(rawPrice) * 100);
-if (isNaN(priceCents) || priceCents <= 0) {
-    console.error(`Invalid price "${rawPrice}". Pass a dollar amount, e.g. 10`);
+if (isNaN(priceCents) || priceCents < 0) {
+    console.error(`Invalid price "${rawPrice}". Pass a dollar amount, e.g. 10, or 0 to make the file free`);
     process.exit(1);
 }
 
@@ -112,8 +118,11 @@ if (dbError || !drawings?.length) {
 
 const noMaster = drawings.filter(d => !d.digital_object_path);
 const withMaster = drawings.filter(d => d.digital_object_path);
-const toPrice = withMaster.filter(d => !UNPRICED || !d.digital_stripe_price_id || d.digital_price_cents == null);
-const priced  = UNPRICED ? withMaster.filter(d => d.digital_stripe_price_id && d.digital_price_cents != null) : [];
+const FREE = priceCents === 0;
+// A free row has cents = 0 and no price id, so "already priced" differs for 0.
+const isSet = d => FREE ? d.digital_price_cents != null : (d.digital_stripe_price_id && d.digital_price_cents != null);
+const toPrice = withMaster.filter(d => !UNPRICED || !isSet(d));
+const priced  = UNPRICED ? withMaster.filter(isSet) : [];
 
 if (noMaster.length) {
     console.warn(`Skipping ${noMaster.length} drawing(s) with no digital master (run upload-masters): ${noMaster.map(d => d.slug).join(', ')}\n`);
@@ -128,12 +137,46 @@ if (!toPrice.length) {
     process.exit(0);
 }
 
-console.log(`${DRY_RUN ? '[DRY RUN] Would set' : 'Setting'} digital price $${(priceCents / 100).toFixed(2)} on ${toPrice.length} drawing(s):\n`);
+console.log(`${DRY_RUN ? '[DRY RUN] Would set' : 'Setting'} digital ${FREE ? 'file FREE ($0)' : `price $${(priceCents / 100).toFixed(2)}`} on ${toPrice.length} drawing(s):\n`);
 
 // 2. Price each drawing
 let success = 0;
 for (const drawing of toPrice) {
     try {
+        if (FREE) {
+            const oldPrice = drawing.digital_stripe_price_id;
+            const oldProduct = drawing.digital_stripe_product_id;
+            if (DRY_RUN) {
+                console.log(`  ${drawing.slug}${drawing.sold ? ' (sold)' : ''}: would set digital_price_cents = 0 and clear price id; ${oldPrice
+                    ? `would deactivate Stripe price ${oldPrice}` : 'no Stripe price to deactivate'}; product ${oldProduct ?? '(none)'} kept`);
+                success++;
+                continue;
+            }
+            process.stdout.write(`  ${drawing.slug}: `);
+            // Supabase first: once the row says free, the Stripe price is unreachable.
+            const { error: freeError } = await supabase
+                .from('drawings')
+                .update({ digital_price_cents: 0, digital_stripe_price_id: null })
+                .eq('slug', drawing.slug);
+            if (freeError) throw new Error(`Supabase update failed: ${freeError.message}`);
+
+            if (oldPrice) {
+                try {
+                    await stripe.prices.update(oldPrice, { active: false });
+                } catch (e) {
+                    // Stripe won't archive a product's default price: clear it, retry.
+                    if (!oldProduct) throw e;
+                    await stripe.products.update(oldProduct, { default_price: '' });
+                    await stripe.prices.update(oldPrice, { active: false });
+                }
+                process.stdout.write(`free, deactivated ${oldPrice} OK\n`);
+            } else {
+                process.stdout.write('free OK (no Stripe price)\n');
+            }
+            success++;
+            continue;
+        }
+
         if (DRY_RUN) {
             console.log(`  ${drawing.slug}${drawing.sold ? ' (sold)' : ''}: ${drawing.digital_stripe_product_id
                 ? `would reuse product ${drawing.digital_stripe_product_id}`
@@ -192,4 +235,4 @@ for (const drawing of toPrice) {
     }
 }
 
-console.log(`\n${DRY_RUN ? '[DRY RUN] Nothing written. ' : ''}Done. ${success}/${toPrice.length} priced at $${(priceCents / 100).toFixed(2)}.`);
+console.log(`\n${DRY_RUN ? '[DRY RUN] Nothing written. ' : ''}Done. ${success}/${toPrice.length} ${FREE ? 'made free' : `priced at $${(priceCents / 100).toFixed(2)}`}.`);

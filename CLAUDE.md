@@ -413,7 +413,9 @@ Safety rules:
   product can never be linked to a drawing row as its original — keep that guard.
 - `set-digital-price` skips drawings with no `digital_object_path` (run
   `upload-masters` first) and does **not** skip sold ones. Like `set-price`, it
-  prints `Stripe target`; `:prod` swaps in the live key.
+  prints `Stripe target`; `:prod` swaps in the live key. Price `0` makes the
+  file free (`digital_price_cents = 0`, price id nulled, Stripe price
+  deactivated, product kept).
 - `scrape` is insert-only (never clobbers the owner's `status`); the enrich
   passes only fill still-null availability columns.
 
