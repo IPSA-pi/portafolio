@@ -77,10 +77,13 @@ Stripe key along with the prod Supabase pair — a `:prod` run is fully prod.
 | `CF_ACCESS_TEAM_DOMAIN` | owner-JWT verification (`https://<team>.cloudflareaccess.com`) |
 | `CF_ACCESS_AUD` | owner-JWT verification (the Access application's Audience/AUD tag) |
 | `ADMIN_DEV_BYPASS` | set to `1` locally to unlock `/admin` without Cloudflare Access |
+| `DOWNLOAD_SIGNING_SECRET` | HMAC key for `/api/master/<token>` download links (random, >= 32 bytes). A Workers secret in production and in `.env.local` / `.env.prod`; read from `$env/dynamic/private` inside the call path (never at module top level, never `platform.env`) |
 
-**No new environment variables** for the paid digital file: it uses the same
+The **paid digital file itself needs no new variables**: it uses the same
 Stripe, Supabase and Resend keys, and Managed Payments is Dashboard state, not
-config.
+config. The one addition is `DOWNLOAD_SIGNING_SECRET`, from serving the masters
+out of R2 (below). R2 needs no S3 keys: the Worker reads the `MASTERS` binding,
+and `upload-masters` uses the owner's `npx wrangler login`.
 
 **Scripts only (not in Workers runtime):**
 
@@ -298,28 +301,62 @@ size variants derived by suffix: original, `-sm.webp`, `-md.webp`, `-lg.webp`.
 ### Digital files
 
 A drawing's high-resolution PNG is delivered two ways: **free** with the
-physical original, and **paid** on its own. Two buckets, and the distinction is
+physical original, and **paid** on its own. Two stores, and the distinction is
 the whole security model:
 
-- **`drawings`** (public) — the WebP variants the gallery serves.
-- **`drawings-masters`** (**private**) — the finished PNG masters.
-  `digital_object_path` names an object in here. It is read only server-side,
-  passed only to `createSignedUrl`, and must never be serialized to a client or
-  turned into a public URL. `loadNotebook` does select it (for the Listed rule)
+- **`drawings`** (public, Supabase Storage) — the WebP variants the gallery
+  serves. This is all Supabase holds now.
+- **`drawings-masters`** (**private, Cloudflare R2**) — the finished PNG
+  masters. The R2 object key is exactly `digital_object_path`
+  (`260619/260619_01.png`). The path is read only server-side, used only as the
+  R2 key, and must never be serialized to a client or turned into a public URL
+  (no `r2.dev` URL either). `loadNotebook` does select it (for the Listed rule)
   on a publicly cached loader — safe only while `buildImages`/`buildProducts`
   never spread a row; grep the SSR HTML and `__data.json` after touching them.
 
+**Serving masters** — `GET /api/master/<token>`
+(`src/routes/api/master/[token]/+server.ts`; token code in
+`src/lib/server/masters.ts`). `<token>` = base64url(JSON `{ s: slug, e: expiry
+epoch seconds, d: 0|1 }`) + `.` + HMAC-SHA256 of that part, keyed by
+`DOWNLOAD_SIGNING_SECRET` (Web Crypto, constant-time verify). The token carries
+the **slug, never the path**: the route looks `digital_object_path` up by slug
+at request time, so a cleared path revokes every outstanding link. It streams
+the object from the `MASTERS` R2 binding (`image/png`, `private, no-store`,
+`noindex`; `Content-Disposition: attachment` when `d = 1`). TTLs: **1 year** in
+the physical-purchase email, **1 hour** on the download page. **Every failure is
+the same 404** (bad/expired/tampered token, unknown slug, no master, missing
+object, missing binding or secret) with details only in the server log.
+Signing is **pure HMAC**: it can't tell that an object is missing, so a row
+whose R2 object is absent gets a link that 404s. `upload-masters` guards this
+by writing the object first and the DB path second.
+
+**`MASTERS` binding.** The top level of `wrangler.jsonc` is **prod**
+(`drawings-masters`), which is what `wrangler deploy` and the Git build ship.
+`vite dev` uses `env.dev` (`svelte.config.js` passes `platformProxy:
+{ environment: 'dev' }`): a **remote** binding to `drawings-masters-dev`, authed
+by `wrangler login`, so dev can never reach the prod bucket.
+
+**Old prod links.** One-year Supabase signed URLs in emails sent before the R2
+cutover still work, but only while the Supabase `drawings-masters` bucket still
+holds those objects. Deleting that bucket breaks them.
+
 `npm run upload-masters -- --notebook <nb>` finishes and uploads them (flatten,
 named sRGB, max lossless compression; the scanned density tag is preserved as-is)
-and writes `digital_object_path`. Not every drawing has one, and the null path
-is normal.
+to the R2 bucket for the env's `DB_LABEL` (dev -> `drawings-masters-dev`,
+prod -> `drawings-masters`), then writes `digital_object_path`. Needs `npx
+wrangler login`. It skips a file when the DB row's path already equals the key
+(unless `--force`); `--verify` re-reads each object from R2 and compares sizes.
+Not every drawing has one, and the null path is normal.
 
-**Free copy** (buyer of the original): a one-year signed URL in the physical
+**Free copy** (buyer of the original): a one-year `/api/master/<token>` link in the physical
 confirmation email (`signDownloads` / `buildDownloadSection` in
-`src/lib/server/digitalDelivery.ts`, shared with the paid path). Signing is
+`src/lib/server/digitalDelivery.ts`, shared with the paid path;
+`signDownloads(rows, ttl, { download?, origin? })`, origin defaulting to
+`SITE_URL`). The webhook passes no origin, so a physical email built on dev
+links the **live** site, where a dev-signed token 404s. Signing is
 **non-fatal by design**: the product is the original; the file rides along. A
 sale that is already recorded must never 500 because a bonus link couldn't be
-signed. No path → the email simply renders no download section.
+signed (in practice: a missing secret). No path → the email simply renders no download section.
 
 **Paid file** (anyone, worldwide, via Managed Payments): *Listed* ⇔
 `digital_object_path IS NOT NULL AND digital_stripe_price_id IS NOT NULL AND
@@ -355,8 +392,9 @@ DPI" — reword it before the first higher-resolution notebook is priced.**
 the session id is the bearer credential, so the page 404s unless it names a
 **paid digital** session (`orders` row with `kind = 'digital'`, else a Stripe
 retrieve fallback; a physical, unpaid or garbage id → 404; a Stripe outage → 500,
-not a 404, since the buyer just paid). It mints **1-hour** signed URLs
-(`&download=` so the button saves) on every load, returns titles, tombstones and
+not a 404, since the buyer just paid). It mints **1-hour** `/api/master/<token>` links
+(`download: true`, so the button saves; origin is the request's, so dev stays on
+dev) on every load, returns titles, tombstones and
 URLs only, sends `cache-control: no-store` and `noindex`, and stays valid after
 the email: the delivery email links this page, not a file. A refunded sale keeps
 its page (accepted for v1). The Cloudflare Web Analytics beacon reports this URL
@@ -407,7 +445,7 @@ scripts".
 ```bash
 npm run seed              # seed drawings to Supabase
 npm run upload            # upload drawing assets
-npm run upload-masters    # finish + upload PNG masters to the PRIVATE bucket
+npm run upload-masters    # finish + upload PNG masters to the PRIVATE R2 bucket
 npm run set-price         # create Stripe product/price + update Supabase
 npm run set-digital-price # same for the paid digital file (digital_* columns)
 npm run scrape            # scrape new music from sources
