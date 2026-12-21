@@ -19,5 +19,52 @@
       "pattern": "iansebelius.com",
       "custom_domain": true
     }
-  ]
+  ],
+  // Private PNG masters (Part S). The top level is PROD: it is what a plain
+  // `wrangler deploy` and Cloudflare's Git build ship, so MASTERS here is the
+  // prod bucket. Read only by /api/master/[token]; never public, no r2.dev URL.
+  // `preview_bucket_name` only matters to `wrangler dev --remote`, and points
+  // at the dev bucket so no local tool can reach prod by accident.
+  "r2_buckets": [
+    {
+      "binding": "MASTERS",
+      "bucket_name": "drawings-masters",
+      "preview_bucket_name": "drawings-masters-dev"
+    }
+  ],
+  // Local dev (`vite dev`). svelte.config.js passes
+  // `platformProxy: { environment: 'dev' }` to adapter-cloudflare, whose
+  // emulate() calls wrangler's getPlatformProxy with it, so `platform.env`
+  // under `vite dev` comes from THIS block, not the top level.
+  //
+  // Finding (2026-12-20, wrangler 4.86.0, adapter-cloudflare 7.2.8):
+  // - getPlatformProxy's `remoteBindings` option defaults to true, so a binding
+  //   marked `remote: true` is proxied to the real bucket on Cloudflare (auth
+  //   from `wrangler login`); without `remote` it would be the local
+  //   Miniflare simulator in .wrangler/state, which we do not want.
+  // - r2_buckets is a non-inheritable key: env.dev gets only what is listed
+  //   here, so it can never pick up the prod bucket from the top level.
+  //   bucket_name and preview_bucket_name are both the dev bucket, whichever
+  //   one the remote proxy resolves.
+  // - Named environments are only used when selected (`--env dev`,
+  //   CLOUDFLARE_ENV, or getPlatformProxy's `environment`). A plain
+  //   `wrangler deploy` / the Git build uses the top level and ignores this
+  //   block. `routes: []` overrides the inherited custom domain so even an
+  //   accidental `wrangler deploy --env dev` could not take iansebelius.com.
+  // - Verified by hand under `npm run dev`: a minted token served an object
+  //   put into drawings-masters-dev with `wrangler r2 object put --remote`.
+  "env": {
+    "dev": {
+      "routes": [],
+      "workers_dev": false,
+      "r2_buckets": [
+        {
+          "binding": "MASTERS",
+          "bucket_name": "drawings-masters-dev",
+          "preview_bucket_name": "drawings-masters-dev",
+          "remote": true
+        }
+      ]
+    }
+  }
 }

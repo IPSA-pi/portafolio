@@ -29,6 +29,7 @@ SUPABASE_SERVICE_ROLE_KEY=eyJ...
 STRIPE_SECRET_KEY=sk_test_...   # always the TEST key — the live key lives in .env.prod
 STRIPE_WEBHOOK_SECRET=whsec_...
 RESEND_API_KEY=re_...
+DOWNLOAD_SIGNING_SECRET=...   # random, >= 32 bytes; signs /api/master/<token> download links
 ADMIN_DEV_BYPASS=1   # optional — unlocks /admin locally without Cloudflare Access
 ```
 
@@ -123,11 +124,16 @@ SUPABASE_SERVICE_ROLE_KEY
 STRIPE_SECRET_KEY
 STRIPE_WEBHOOK_SECRET
 RESEND_API_KEY
+DOWNLOAD_SIGNING_SECRET     # random >= 32 bytes — HMAC key for /api/master/<token> download links
 CF_ACCESS_TEAM_DOMAIN     # https://<team>.cloudflareaccess.com — owner-JWT verification
 CF_ACCESS_AUD             # the Access application's Audience (AUD) tag
 ```
 
-Use live keys (`sk_live_...`) for `STRIPE_SECRET_KEY` in production. `CF_ACCESS_*` gate the owner-only `/admin` surfaces (see Project structure).
+Use live keys (`sk_live_...`) for `STRIPE_SECRET_KEY` in production. `CF_ACCESS_*` gate the owner-only `/admin` surfaces (see Project structure). The private PNG masters are read through the `MASTERS` R2 binding declared in `wrangler.jsonc` (top level = prod bucket `drawings-masters`; `npm run dev` uses `env.dev` → `drawings-masters-dev`), so no R2 keys are needed.
+
+### Storage
+
+Supabase Storage now holds only the **public** gallery WebPs (`drawings` bucket). The private PNG masters live in **Cloudflare R2** (`drawings-masters` for prod, `drawings-masters-dev` for dev), served by the Worker at `/api/master/<token>`. R2's free tier is 10 GB-month, 1M writes and 10M reads a month with free egress — roughly 1,000 hi-res masters at ≈9.5 MB each, versus Supabase's 1 GB / 5 GB egress free limits.
 
 ### Stripe webhook
 
@@ -256,7 +262,7 @@ New music:  scrape → enrich (Tidal) → enrich:spotify → enrich:apple
 |---|---|---|
 | `rename.js` | `rename`, `rename:apply` | filesystem only |
 | `upload.js` | `upload`, `upload:prod` | Storage `drawings` bucket |
-| `upload-masters.js` | `upload-masters`, `upload-masters:prod` | Storage `drawings-masters` (private), `drawings.digital_object_path` |
+| `upload-masters.js` | `upload-masters`, `upload-masters:prod` | R2 `drawings-masters` / `drawings-masters-dev` (private, by `DB_LABEL`), `drawings.digital_object_path` |
 | `seed.js` | `seed`, `seed:dry`, `seed:prod` | `drawings` table |
 | `set-price.js` | `set-price`, `set-price:prod` | Stripe products + prices, `drawings` table |
 | `set-digital-price.js` | `set-digital-price`, `set-digital-price:prod` | Stripe products + prices (digital file), `drawings` digital columns |
@@ -289,23 +295,27 @@ npm run upload:prod
 
 Needs `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`. Idempotent: existing files are skipped unless `--force`. Exits 1 if anything failed — check the `Uploaded / Skipped / Failed` summary line.
 
-### `upload-masters.js` — push PNG masters to the **private** bucket
+### `upload-masters.js` — push PNG masters to the **private** R2 bucket
 
-Finishes the high-resolution PNG masters that back both the free digital copy (with an original) and the paid digital file, and uploads them to `drawings-masters`, recording `digital_object_path` on each row. Run after `seed` — it only touches slugs that already have a drawings row, and warns rather than uploading an orphan.
+Finishes the high-resolution PNG masters that back both the free digital copy (with an original) and the paid digital file, uploads them to Cloudflare R2, and records `digital_object_path` (= the R2 object key, e.g. `260619/260619_01.png`) on each row. Run after `seed` — it only touches slugs that already have a drawings row, and warns rather than uploading an orphan.
 
 Finishing is: flatten the (opaque) alpha channel, convert to a **named** sRGB profile so print shops don't guess, and re-encode losslessly at maximum compression. Typically 7.7 MB → 3.2 MB at identical pixels. The scanned density tag is preserved exactly, so a print dialog defaults to the drawing's real physical size.
 
 ```sh
+npx wrangler login                                           # once: uploads use your wrangler session, no R2 keys
 npm run upload-masters -- --notebook 260619                  # from masters/260619/
 npm run upload-masters -- --notebook 260619 --dir /path/to/scans
 npm run upload-masters -- --notebook 260619 --dry-run
 npm run upload-masters -- --notebook 260619 --force          # replace existing
+npm run upload-masters -- --notebook 260619 --verify         # re-read each object from R2, compare sizes
 npm run upload-masters:prod -- --notebook 260619
 ```
 
+The bucket follows `DB_LABEL`: `dev` → `drawings-masters-dev`, `prod` → `drawings-masters`; any other or missing label aborts before a write. The object is uploaded **first** and the DB path written second, so a row never points at a missing object (signed links can't detect one — they'd just 404). A file is skipped when its row's path already equals the key, unless `--force`.
+
 Sources default to a gitignored `masters/<notebook>/`. Filenames may be either `<slug>.png` (`260619_01.png`) or bare `<NN>.png` (`01.png`) — the slug comes from `--notebook` either way, so a folder of scans works untouched. Finished PNGs are also written to a `finished/` subdirectory next to the sources — a local copy of exactly what was uploaded.
 
-> **The `drawings-masters` bucket must be private.** Nothing writes a public URL for it; the webhook mints a one-year signed URL per sale instead. Create it as private in the Supabase dashboard before the first run.
+> **The `drawings-masters` R2 buckets must stay private** (no public access, no `r2.dev` URL). Nothing writes a public URL for them: the app mints HMAC-signed `/api/master/<token>` links instead — one year in the physical-purchase email, one hour on the download page. Create the buckets in the Cloudflare dashboard (or `wrangler r2 bucket create`) before the first run.
 
 ### `seed.js` — build the `drawings` table from filesystem + Stripe
 
@@ -455,6 +465,7 @@ src/
         cancel/               # Best-effort reservation release on back-out
         session-status/       # Public { paid, slugs } lookup for a session
         digital/              # Managed Payments session for the paid digital file
+      master/[token]/         # GET/HEAD: streams a private PNG master from R2 for a signed token (404 on any failure)
       digital/free/           # POST: claim a free digital file by email (mails the download link)
       drawings/status/        # Public sold/reserved/price lookup for a slug list
       webhook/                # Stripe webhook (marks sold, writes orders, emails)
@@ -467,7 +478,8 @@ src/
       reservations.ts         # STALE_RESERVATION_MS + shared reservation release
       checkoutSlugs.ts        # The one reader of a session's slug metadata
       digital.ts              # The "Listed" rule for the paid digital file
-      digitalDelivery.ts      # Signed-URL minting + download section (free copy and paid file)
+      masters.ts              # HMAC sign/verify of /api/master/<token> download links
+      digitalDelivery.ts      # signDownloads (master links) + download section (free copy and paid file)
       digitalOrders.ts        # Webhook fulfillment for digital sessions
       access.ts               # Cloudflare Access JWT verification
     stores/                   # Theme, fullscreen, cart state
@@ -476,7 +488,7 @@ scripts/                      # Data-pipeline scripts — see the section above
   standardize-images.js       # Generates sm/md/lg webp variants (also runs in build)
   rename.js                   # One-time filename migration (+ rename-map.json)
   upload.js                   # Uploads drawing images to Supabase Storage
-  upload-masters.js           # Finishes + uploads PNG masters to the private bucket
+  upload-masters.js           # Finishes + uploads PNG masters to the private R2 bucket
   seed.js                     # Seeds drawings table from filesystem + Stripe
   set-price.js                # Creates Stripe product + CAD price, updates Supabase
   set-digital-price.js        # Same, for the paid digital file (digital_* columns)

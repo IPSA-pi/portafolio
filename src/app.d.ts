@@ -1,5 +1,7 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
+import type { R2Bucket } from '@cloudflare/workers-types';
+
 declare global {
 	namespace App {
 		// interface Error {}
@@ -10,7 +12,12 @@ declare global {
 		}
 		// interface PageData {}
 		// interface PageState {}
-		// interface Platform {}
+		interface Platform {
+			env: {
+				/** Private PNG masters (R2). Prod: drawings-masters; `vite dev`: drawings-masters-dev. */
+				MASTERS?: R2Bucket;
+			};
+		}
 	}
 }
 
