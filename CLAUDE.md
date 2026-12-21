@@ -147,6 +147,8 @@ It's public (footer link + sitemap entry) — there's no draft gate and no
   showing a purchase-confirmed banner
 - `src/routes/api/drawings/status/+server.ts` — public sold/reserved/price
   lookup for a slug list, used by the cart page to re-check availability
+- `src/routes/api/digital/free/+server.ts` — claim a **free** digital file by
+  email (see "Free file" under Digital files). Writes an `orders` row, no Stripe
 - `src/routes/api/checkout/digital/+server.ts` — the paid digital file.
   Body `{ slugs, notebookSlug? }` (1–20, deduped; `notebookSlug` is only used
   if it matches a notebook of the requested drawings, else the cancel URL falls
@@ -244,9 +246,11 @@ It's public (footer link + sitemap entry) — there's no draft gate and no
   or `'digital'` (CHECK-constrained); a digital row has null
   `shipping_address` / `shipped_at` and `amount_total` = `digital_price_cents`,
   **pre-tax** — the session's own `amount_total` includes tax Stripe withholds,
-  so never read it for revenue. Admin sales shows a "Digital" chip, no address
+  so never read it for revenue. A free claim is a digital row with
+  `amount_total = 0`, `stripe_session_id = 'free_<uuid>'` and `customer_email`. Admin sales shows a "Digital" chip, no address
   and no ship control for these, a `kind` CSV column, and its "drawings sold"
-  tile counts originals only
+  tile counts originals only. Free claims are not sales: excluded from the
+  order count and average, listed under "Free downloads"
 
 ## Currency
 
@@ -323,13 +327,29 @@ digital_price_cents > 0`. Derived, never stored — do not add a boolean.
 `digitalListing(row)` in `src/lib/server/digital.ts` is the only place the rule
 lives, and it never returns the path. Listing is independent of `sold` /
 `reserved`: the file sells whether or not the original has. Gallery: the
-"Digital file" row in `PurchaseButton` (button "Get · $X"; an entry exists when the
+"Digital file" row in `PurchaseButton` (button "Get · $X", or "Free"; an entry exists when the
 original is priced **or** the file is listed; cart, shipping captions and the
 Available/Sold filter key off the *original* being priced). The button never
 touches the cart or `setPendingCheckout` — **the cart skips digital**.
 `set-digital-price` creates the products (`tax_code: txcd_10505001`,
 `metadata.kind = 'digital'`, `metadata.drawing_slug` — never `metadata.slug`,
 which `seed` matches physical products on).
+
+**Free file** (owner decision 2026-12-20: every file that exists today): *Free* ⇔
+`digital_object_path IS NOT NULL AND digital_price_cents = 0`; null price = not
+offered. Derived — `digitalIsFree(row)` in `src/lib/server/digital.ts` is the only
+place the rule lives; a free file renders no paid row. `set-digital-price … 0` makes
+a file free. The visitor types an email in the viewer's dialog and
+`POST /api/digital/free` inserts an `orders` row (`kind = 'digital'`,
+`amount_total = 0`, `stripe_session_id = 'free_<uuid>'`, `customer_email`, rest null)
+and mails the download-page link (`buildFreeDigitalEmail`); the `free_` id is the
+bearer credential and is never returned. A failed send deletes the row (502). Limits:
+the same email + slug within 24 h → `{ ok: true }`, nothing sent; ≥ 40 free claims
+site-wide in 24 h → 429 (Resend's free 100/day is shared with purchase mail). The
+download page returns `free` and shows free copy; a `free_` id with no orders row
+404s without calling Stripe. **`DIGITAL_FILE_DESCRIPTION`
+(`src/lib/digitalLicense.ts`) hard-codes "around 2500 × 1650 pixels … tagged 600
+DPI" — reword it before the first higher-resolution notebook is priced.**
 
 **Download page** `/drawing/digital?session_id=…` (`src/routes/drawing/digital/`):
 the session id is the bearer credential, so the page 404s unless it names a

@@ -168,14 +168,16 @@
                                         In person · {o.paymentMethod === 'etransfer' ? 'e-transfer' : 'cash'}
                                     </span>
                                 {:else}
-                                    {#if o.digital}
+                                    {#if o.digital || o.free}
                                         <span class="mb-1 inline-flex items-center border border-line/15 px-2 py-0.5 font-mono text-label uppercase text-content">
-                                            Digital
+                                            {o.free ? 'Free file' : 'Digital'}
                                         </span>
                                     {/if}
-                                    <div class="truncate font-medium text-content">
-                                        {o.customerName || 'Unknown buyer'}
-                                    </div>
+                                    {#if o.customerName || !o.free}
+                                        <div class="truncate font-medium text-content">
+                                            {o.customerName || 'Unknown buyer'}
+                                        </div>
+                                    {/if}
                                     {#if o.customerEmail}
                                         <div class="truncate text-meta text-content-dim">{o.customerEmail}</div>
                                     {/if}
@@ -191,7 +193,7 @@
                                 <span class="border border-line/12 px-1.5 py-0.5 font-mono text-xs text-content-dim">{slug}</span>
                             {/each}
                         </div>
-                        {#if o.address && !o.digital}
+                        {#if o.address && !o.digital && !o.free}
                             <div class="mt-2 text-meta text-content-dim">{o.address}</div>
                         {/if}
                         <!-- What the buyer paid to have it sent. Registered
@@ -203,7 +205,7 @@
                                 {o.shippingLabel}{o.shippingCents ? ` · ${formatPrice(o.shippingCents)}` : ''}
                             </div>
                         {/if}
-                        {#if o.digital}
+                        {#if o.digital || o.free}
                             <!-- Delivered by email at fulfillment; nothing to ship. -->
                         {:else if o.shippedAt}
                             <div class="mt-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
@@ -241,5 +243,22 @@
                 {/each}
             </ul>
         </section>
+
+        <!-- Free downloads: claims of a free digital file. Not sales, so they
+             stay out of the order count and the cards above. -->
+        {#if data.freeClaims.length > 0}
+            <section class="mt-8">
+                <h2 class="mb-3 font-mono text-label uppercase text-content-dim">Free downloads</h2>
+                <ul class="border border-line/12 bg-surface-raised text-meta">
+                    {#each data.freeClaims as c (c.id)}
+                        <li class="flex items-baseline gap-3 border-b border-line/5 px-3 py-2 last:border-0">
+                            <span class="shrink-0 text-content-dim">{formatDate(c.createdAt)}</span>
+                            <span class="min-w-0 flex-1 truncate text-content">{c.email ?? '—'}</span>
+                            <span class="shrink-0 font-mono text-xs text-content-dim">{c.slug}</span>
+                        </li>
+                    {/each}
+                </ul>
+            </section>
+        {/if}
     </div>
 </div>

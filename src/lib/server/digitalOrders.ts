@@ -86,6 +86,57 @@ function buildDigitalCustomerEmail(customerName: string, items: DigitalItem[], d
 </html>`;
 }
 
+/**
+ * The email for a FREE file claimed through /api/digital/free. Same layout as
+ * buildDigitalCustomerEmail, minus everything that belongs to a sale: no name
+ * (the visitor only typed an address), no "thank you for your purchase", no
+ * DIGITAL_SELLER_NOTE and no receipt sentence — nothing was sold and Link
+ * sends nothing. Keeps the file description, the "link keeps working" line
+ * and the licence, which apply to the file however it was obtained.
+ */
+export function buildFreeDigitalEmail(item: { title: string; tombstone: string }, downloadUrl: string) {
+    return `
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#f9f9f9;font-family:Georgia,serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 0;">
+    <tr><td align="center">
+      <table width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;padding:48px;">
+        <tr><td>
+          <p style="font-size:13px;letter-spacing:4px;text-transform:uppercase;color:#999;margin:0 0 32px;">iansebelius.com</p>
+          <h1 style="font-size:28px;font-weight:400;color:#111;margin:0 0 24px;">Your digital file is ready.</h1>
+          <p style="font-size:16px;color:#444;line-height:1.7;margin:0 0 16px;">
+            Hi,
+          </p>
+          <p style="font-size:16px;color:#444;line-height:1.7;margin:0 0 16px;">
+            Here is the file you asked for. It is ${escapeHtml(DIGITAL_FILE_DESCRIPTION)}:
+          </p>
+          <ul style="font-size:16px;color:#444;line-height:1.7;margin:0 0 24px;padding-left:20px;"><li><strong>${escapeHtml(item.title)}</strong>${item.tombstone ? mutedLine(item.tombstone) : ''}</li></ul>
+          <p style="margin:0 0 16px;">
+            <a href="${escapeHtml(downloadUrl)}" style="font-size:16px;color:#111;">Download your file</a>
+          </p>
+          <p style="font-size:13px;color:#999;line-height:1.6;margin:0 0 32px;">
+            This link keeps working — come back to it whenever you need the file again.
+          </p>
+          <p style="font-size:13px;color:#999;line-height:1.6;margin:0 0 32px;">
+            ${escapeHtml(DIGITAL_LICENSE)}
+          </p>
+          <p style="font-size:16px;color:#444;line-height:1.7;margin:0 0 32px;">
+            If you have any questions, reply to this email or reach me at
+            <a href="mailto:sebeliusancira@gmail.com" style="color:#111;">sebeliusancira@gmail.com</a>.
+          </p>
+          <p style="font-size:16px;color:#444;line-height:1.7;margin:0;">
+            Thank you for your interest in my work.<br/>
+            — Ian
+          </p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
 // Prices are per file, straight from digital_price_cents — NOT
 // session.amount_total, which under Managed Payments includes the tax Stripe
 // withholds and remits, and so overstates what the sale earned.

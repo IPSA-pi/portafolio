@@ -45,7 +45,19 @@ export type RecentOrder = {
     paymentMethod: string | null;
     // Paid digital file (orders.kind = 'digital') — nothing to ship, no address.
     digital: boolean;
+    // Free digital claim (stripe_session_id 'free_<uuid>') — not a sale. These
+    // are kept out of recentOrders and listed separately as FreeClaim.
+    free: boolean;
 };
+
+export type FreeClaim = {
+    id: string;
+    createdAt: string;
+    email: string | null;
+    slug: string;
+};
+
+const isFreeClaim = (o: { stripe_session_id: string }) => o.stripe_session_id.startsWith('free_');
 
 export const load: PageServerLoad = async () => {
     try {
@@ -84,7 +96,9 @@ export const load: PageServerLoad = async () => {
             totalRevenue += amt;
             if (t >= since7) revenue7 += amt;
             if (t >= since30) revenue30 += amt;
-            sessions.add(o.stripe_session_id);
+            // Free claims are $0 rows, not orders: keep them out of the count
+            // (and so the average). Revenue sums above are unaffected.
+            if (!isFreeClaim(o)) sessions.add(o.stripe_session_id);
         }
 
         const orderCount = sessions.size;
@@ -95,8 +109,11 @@ export const load: PageServerLoad = async () => {
 
         // ── Recent orders, grouped by session (one card = one checkout) ───
         // orders arrive newest-first, so Map insertion order is newest-first too.
+        // Free claims are skipped here so they can't crowd real orders out of
+        // the 25; they get their own list below.
         const grouped = new Map<string, RecentOrder>();
         for (const o of orders) {
+            if (isFreeClaim(o)) continue;
             const g =
                 grouped.get(o.stripe_session_id) ??
                 ({
@@ -117,12 +134,24 @@ export const load: PageServerLoad = async () => {
                     manual: o.stripe_session_id.startsWith('manual_'),
                     paymentMethod: o.payment_method ?? null,
                     digital: o.kind === 'digital',
+                    free: false,
                 } as RecentOrder);
             g.slugs.push(o.drawing_slug);
             g.amount += o.amount_total ?? 0;
             grouped.set(o.stripe_session_id, g);
         }
         const recentOrders = [...grouped.values()].slice(0, 25);
+
+        // One claim = one row (newest-first). Newest 25.
+        const freeClaims: FreeClaim[] = orders
+            .filter(isFreeClaim)
+            .slice(0, 25)
+            .map((o) => ({
+                id: o.id ?? `${o.stripe_session_id}:${o.drawing_slug}`,
+                createdAt: o.created_at,
+                email: o.customer_email ?? null,
+                slug: o.drawing_slug,
+            }));
 
         // ── Inventory, per notebook ──────────────────────────────────────
         const byNotebook = new Map<string, NotebookRow>();
@@ -183,6 +212,7 @@ export const load: PageServerLoad = async () => {
             },
             totals,
             recentOrders,
+            freeClaims,
             inventory,
             csv,
             ok: !ordersRes.error && !drawingsRes.error,
@@ -204,6 +234,7 @@ export const load: PageServerLoad = async () => {
             },
             totals: { total: 0, sold: 0, forSale: 0, reserved: 0, unlisted: 0 },
             recentOrders: [] as RecentOrder[],
+            freeClaims: [] as FreeClaim[],
             inventory: [] as NotebookRow[],
             csv: '',
             ok: false,
@@ -212,6 +243,9 @@ export const load: PageServerLoad = async () => {
 };
 
 // One CSV row per orders-table row (per drawing). amount is in dollars (CAD).
+// Free digital claims are included unchanged in shape: kind stays 'digital',
+// amount is 0.00 and session_id starts with 'free_' — that prefix is what
+// tells them apart from paid digital rows.
 function buildOrdersCsv(orders: Array<{
     created_at: string;
     stripe_session_id: string;

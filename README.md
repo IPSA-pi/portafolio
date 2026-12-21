@@ -233,7 +233,7 @@ npm run upload                            # 3. push images to Supabase Storage
 npm run seed                              # 4. create/refresh drawings rows
 npm run set-price -- --notebook negro_7 150   # 5. (optional) list for sale, $150 CAD
 npm run upload-masters -- --notebook negro_7  # 6. (optional) PNG masters: free copy with an original, and the paid file
-npm run set-digital-price -- --notebook negro_7 10  # 7. (optional) list the paid digital file, $10 CAD
+npm run set-digital-price -- --notebook negro_7 10  # 7. (optional) the digital file: paid, $10 CAD (use 0 to make it free, by email)
 ```
 
 Steps 3–7 hit the dev database by default; repeat with the `:prod` wrappers to publish. Flags, safety notes, and per-script details in [Data-pipeline scripts](#data-pipeline-scripts) below.
@@ -455,6 +455,7 @@ src/
         cancel/               # Best-effort reservation release on back-out
         session-status/       # Public { paid, slugs } lookup for a session
         digital/              # Managed Payments session for the paid digital file
+      digital/free/           # POST: claim a free digital file by email (mails the download link)
       drawings/status/        # Public sold/reserved/price lookup for a slug list
       webhook/                # Stripe webhook (marks sold, writes orders, emails)
   lib/
@@ -489,7 +490,7 @@ scripts/                      # Data-pipeline scripts — see the section above
 learn/                        # Learn-section chapters (one .md per chapter) — see LEARN.md
 ```
 
-The `orders` table (see `scripts/schema.sql`) is the durable record of each sale — one row per sold drawing, written by the webhook at fulfillment independently of whether the confirmation emails succeed. `kind` is `original` or `digital`; a digital row has no shipping address and its `amount_total` is the file's pre-tax price.
+The `orders` table (see `scripts/schema.sql`) is the durable record of each sale — one row per sold drawing, written by the webhook at fulfillment independently of whether the confirmation emails succeed. `kind` is `original` or `digital`; a digital row has no shipping address and its `amount_total` is the file's pre-tax price. A *free* file claim (`POST /api/digital/free`) is also a `kind = 'digital'` row, with `amount_total = 0`, `customer_email` set, a `stripe_session_id` of `free_<uuid>` and nothing else; admin sales lists these under "Free downloads" and does not count them as orders.
 
 ## How work gets done here
 

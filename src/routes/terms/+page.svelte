@@ -82,6 +82,9 @@
                     The free digital copy that comes with an original is non-refundable for a different reason: it is delivered immediately on purchase and cannot be returned once downloaded.
                 </p>
                 <p class="mt-3 font-body text-body text-content">
+                    Some digital files are offered free, sent by email on request, alongside the ones sold on their own. A free file costs nothing, so there is nothing to refund.
+                </p>
+                <p class="mt-3 font-body text-body text-content">
                     Digital files bought on their own are delivered immediately and are non-refundable, except where required by law or where Stripe, which sells digital files as merchant of record (shown as "Sold through Link, LLC" on your receipt), issues a refund under its own policies.
                 </p>
                 <p class="mt-3 font-body text-body text-content">
@@ -99,6 +102,9 @@
                 </p>
                 <p class="mt-3 font-body text-body text-content">
                     A digital file of a work can also be bought on its own, whether or not the original has sold. It is the same file, delivered immediately through a download page linked from the confirmation email. Personal printing is allowed.
+                </p>
+                <p class="mt-3 font-body text-body text-content">
+                    Some files are offered free instead: enter your email address on the drawing and a link to the download page is sent to it. A free file is the same file and is covered by the same licence.
                 </p>
                 <p class="mt-3 font-body text-body text-content">
                     Digital copies are licensed, not sold, on these terms: {DIGITAL_LICENSE}

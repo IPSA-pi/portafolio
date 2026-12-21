@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { getStripe } from '$lib/server/stripe';
 import { getSupabase } from '$lib/server/supabase';
 import { getSlugsFromSession } from '$lib/server/checkoutSlugs';
-import { digitalListing } from '$lib/server/digital';
+import { digitalIsFree, digitalListing } from '$lib/server/digital';
 import { displayOrder } from '$lib/utils/shuffle';
 import { chronologyKey } from '$lib/utils/chronology';
 import type { ArtworkImage } from '$lib/utils/artwork';
@@ -17,9 +17,9 @@ function variantUrl(storageUrl: string, variant: 'sm' | 'md' | 'lg'): string {
 // stripe_product_id, reserved_at, created_at, updated_at) are pure transfer
 // cost. Keep this in sync when either builder starts reading a new column.
 //
-// `digital_object_path` is selected for the Listed rule only (digitalListing,
-// in buildProducts). It names an object in the private masters bucket: it is
-// read here and never emitted — neither builder may copy it into its output.
+// `digital_object_path` is selected for the Listed and Free rules only
+// (digitalListing / digitalIsFree, in buildProducts). It names an object in
+// the private masters bucket: it is read here and never emitted — neither builder may copy it into its output.
 const GALLERY_COLUMNS =
     'slug, notebook, storage_url, display_order, stripe_price_id, price_cents, sold, reserved, title, year, medium, width_cm, height_cm, digital_stripe_price_id, digital_price_cents, digital_object_path';
 
@@ -57,30 +57,35 @@ type GalleryProduct = {
     price:        number | null;
     sold:         boolean;
     reserved:     boolean;
+    // The digital file: the listed price in cents, `0` when the file is free,
+    // `null` when there is no file on offer. Read `0` as "free", never as
+    // falsy "none" — compare against null.
     digitalPrice: number | null;
 };
 
-// An entry exists when there is something to sell: the original is priced, or
-// its digital file is Listed — the two are independent, so either half can be
-// null. A file keeps selling after the original is sold or while it is on
-// hold, which is why `digitalPrice` ignores both flags.
+// An entry exists when there is something to offer: the original is priced,
+// its digital file is Listed, or its digital file is Free — the original and
+// the file are independent, so either half can be null. A file stays on offer
+// after the original is sold or while it is on hold, which is why
+// `digitalPrice` ignores both flags.
 //
 // Only the file's price is emitted. `digital_object_path` is read by
-// digitalListing for the Listed rule and goes no further; the digital Stripe
-// price id stays server-side too (/api/checkout/digital looks it up by slug).
+// digitalListing / digitalIsFree for the two rules and goes no further; the
+// digital Stripe price id stays server-side too (/api/checkout/digital looks it up by slug).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildProducts(drawings: any[]) {
     const products: Record<string, GalleryProduct> = {};
     for (const d of drawings) {
         const original = Boolean(d.stripe_price_id && d.price_cents);
         const digital = digitalListing(d);
-        if (!original && !digital) continue;
+        const free = digitalIsFree(d);
+        if (!original && !digital && !free) continue;
         products[d.slug] = {
             priceId:      original ? d.stripe_price_id : null,
             price:        original ? d.price_cents : null,
             sold:         d.sold,
             reserved:     d.reserved && !d.sold,
-            digitalPrice: digital ? digital.priceCents : null,
+            digitalPrice: digital ? digital.priceCents : free ? 0 : null,
         };
     }
     return products;
