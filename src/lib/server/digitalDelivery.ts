@@ -1,4 +1,5 @@
-import { getSupabase } from '$lib/server/supabase';
+import { signMasterUrl } from '$lib/server/masters';
+import { SITE_URL } from '$lib/seo';
 import { DIGITAL_LICENSE, DIGITAL_FILE_DESCRIPTION } from '$lib/digitalLicense';
 
 export function escapeHtml(s: string): string {
@@ -15,45 +16,59 @@ export function escapeHtml(s: string): string {
 // emails printed before metadata existed — and its tombstone, '' when the row
 // has no metadata.
 // `downloadUrl` is the signed link to the free high-resolution copy that ships
-// with every physical purchase — absent when the drawing has no master on file
-// (two of the current drawings don't), in which case the email simply carries no
+// with every physical purchase: an absolute `<origin>/api/master/<token>` URL
+// whose HMAC token names the slug and an expiry (see src/lib/server/masters.ts);
+// the route streams the master from R2. Absent when the drawing has no master on
+// file (not every drawing does), in which case the email simply carries no
 // download section.
 export type EmailItem = { slug: string; title: string; tombstone: string; downloadUrl?: string };
 
-// A year. Supabase takes an arbitrary number of seconds, and the alternative to
-// a long window is a support burden: a buyer who comes back to a dead link has
-// to email and wait. Long enough that they won't, short enough to still be a
-// link rather than a permanent public URL.
+// A year. The token's expiry is ours to choose (it's an HMAC-signed field, not a
+// storage provider's presign limit), and the alternative to a long window is a
+// support burden: a buyer who comes back to a dead link has to email and wait.
+// Long enough that they won't, short enough to still be a link rather than a
+// permanent public URL. Clearing a drawing's digital_object_path revokes it early.
 export const DOWNLOAD_URL_TTL_SECONDS = 365 * 24 * 60 * 60;
 
 /**
- * Mint one signed download URL per drawing that has a master on file.
+ * Mint one signed download URL per drawing that has a master on file: an
+ * absolute `<origin>/api/master/<token>` link (src/lib/server/masters.ts). The
+ * token carries the slug, never the object path; the route looks the path up
+ * at request time and streams the PNG from R2.
+ *
+ * `opts.origin` defaults to SITE_URL — the webhook has no request origin, so a
+ * physical-purchase email built on dev links the live site. `opts.download`
+ * makes the route answer with Content-Disposition: attachment (the download
+ * page's button saves the PNG rather than opening it in the tab).
+ *
+ * Signing is pure HMAC: it cannot tell that an R2 object is missing, so a row
+ * whose object is absent gets a link that 404s (upload-masters writes the
+ * object before the path to prevent that).
  *
  * Every failure mode here is non-fatal by design. The product is the original
  * drawing; the file rides along as a bonus, and a sale that is already recorded
- * must never 500 because a bonus link couldn't be signed. Callers get whatever
- * subset succeeded.
+ * must never 500 because a bonus link couldn't be signed. A failure (in practice
+ * a missing DOWNLOAD_SIGNING_SECRET) is logged and that slug omitted; callers
+ * get whatever subset succeeded.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function signDownloads(rows: any[], ttlSeconds: number): Promise<Map<string, string>> {
+export async function signDownloads(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    rows: any[],
+    ttlSeconds: number,
+    opts: { download?: boolean; origin?: string } = {}
+): Promise<Map<string, string>> {
     const urls = new Map<string, string>();
     const withMasters = rows.filter((d) => d.digital_object_path);
     if (withMasters.length === 0) return urls;
 
+    const origin = opts.origin ?? SITE_URL;
+    const download = opts.download ?? false;
+
     for (const d of withMasters) {
         try {
-            const { data, error: signError } = await getSupabase()
-                .storage
-                .from('drawings-masters')
-                .createSignedUrl(d.digital_object_path, ttlSeconds);
-
-            if (signError || !data?.signedUrl) {
-                console.error(`Could not sign download for ${d.slug}:`, signError?.message ?? 'no url returned');
-                continue;
-            }
-            urls.set(d.slug, data.signedUrl);
+            urls.set(d.slug, await signMasterUrl(origin, d.slug, ttlSeconds, { download }));
         } catch (e) {
-            console.error(`Signing threw for ${d.slug}:`, e);
+            console.error(`Could not sign download for ${d.slug}:`, e instanceof Error ? e.message : e);
         }
     }
     return urls;

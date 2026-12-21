@@ -80,7 +80,13 @@ export async function load({ url, setHeaders }: RequestEvent) {
         throw error(500, 'Could not load your files. Please try again.');
     }
 
-    const urls = await signDownloads(drawings ?? [], PAGE_URL_TTL_SECONDS);
+    // Signed against this request's origin (so dev links stay on dev) with the
+    // download flag, which makes /api/master answer Content-Disposition:
+    // attachment so the button saves the PNG instead of opening it in the tab.
+    const urls = await signDownloads(drawings ?? [], PAGE_URL_TTL_SECONDS, {
+        download: true,
+        origin: url.origin
+    });
     const bySlug = new Map((drawings ?? []).map((d) => [d.slug, d]));
 
     // Built from the paid slug list, not from the rows that came back: a
@@ -95,10 +101,7 @@ export async function load({ url, setHeaders }: RequestEvent) {
             tombstone: d
                 ? formatTombstone({ year: d.year, medium: d.medium, widthCm: d.width_cm, heightCm: d.height_cm })
                 : '',
-            // `download` makes storage answer with Content-Disposition:
-            // attachment (under the object's own filename), so the button
-            // saves the PNG instead of opening it in the tab.
-            url: signed ? `${signed}&download=` : null,
+            url: signed ?? null,
         };
     });
 
