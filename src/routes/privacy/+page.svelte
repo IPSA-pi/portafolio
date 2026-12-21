@@ -28,6 +28,7 @@
                     <li><strong>Name and email address</strong> — used to send your order confirmation and shipping notification.</li>
                     <li><strong>Shipping address</strong> — used to fulfill and ship your order. Retained for record-keeping.</li>
                     <li><strong>Order details</strong> — the item purchased and transaction amount, stored in our database to maintain sales records.</li>
+                    <li><strong>Email address for a free digital file</strong> — if you ask for a free file, the address you type is used only to send you the download link. It is stored with the download record, is not added to any mailing list, and is delivered by Resend.</li>
                 </ul>
                 <p class="mt-3 font-body text-body text-content">
                     No account creation is required and no passwords are stored. Browsing the site without purchasing does not result in any personal data being collected.
@@ -51,7 +52,7 @@
                 </p>
                 <ul class="mt-3 list-inside list-disc space-y-2 font-body text-body text-content marker:text-content-dim">
                     <li><strong>Stripe</strong> — payment processing.</li>
-                    <li><strong>Resend</strong> — transactional email delivery (order confirmations, shipping updates).</li>
+                    <li><strong>Resend</strong> — transactional email delivery (order confirmations, shipping updates, and download links for free files).</li>
                     <li><strong>Supabase</strong> — secure database and file storage hosting your order records and artwork assets.</li>
                     <li><strong>Cloudflare</strong> — site hosting and delivery, plus privacy-preserving visitor analytics. The analytics are aggregate and cookieless: nothing is stored on your device, you are not fingerprinted, and you are not tracked across other websites.</li>
                 </ul>
