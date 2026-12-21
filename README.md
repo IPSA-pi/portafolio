@@ -490,6 +490,10 @@ learn/                        # Learn-section chapters (one .md per chapter) —
 
 The `orders` table (see `scripts/schema.sql`) is the durable record of each sale — one row per sold drawing, written by the webhook at fulfillment independently of whether the confirmation emails succeed. `kind` is `original` or `digital`; a digital row has no shipping address and its `amount_total` is the file's pre-tax price.
 
+## How work gets done here
+
+Larger changes are planned first, written as model-tagged tasks into a gitignored `TASKS.md`, and then run by a separate Claude Code session acting as orchestrator (`/orchestrate <part>`): it delegates each task to the model the task names, reviews the result, and commits one task at a time. The rules are in CLAUDE.md → "Task workflow" and `.claude/skills/orchestrate/SKILL.md`.
+
 ## Admin panel
 
 The owner-only `/admin` surface is **partially shipped** — it's gated by

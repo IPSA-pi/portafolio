@@ -25,6 +25,34 @@ npm run build      # standardize-images.js → vite build (don't call vite build
 Push to `main` — Cloudflare's Git integration builds and deploys automatically.
 For manual deploys: `npx wrangler deploy`.
 
+## Task workflow
+
+Anything bigger than a small fix goes plan → tasks → orchestrator:
+
+1. **Plan** in a planning session, with the owner.
+2. **Split the plan into tasks** in `TASKS.md` (repo root, gitignored — never
+   commit it): a part letter, an intro with the shared rules and a
+   "Must not change" list, then tasks with `Model:`, `Files:`, `Blocked by:`,
+   checkboxes and `Verify:`. The planning session stops there.
+3. **A new session runs it**: `/orchestrate <part>` (skill in
+   `.claude/skills/orchestrate/SKILL.md`, the full rules). That session is the
+   orchestrator: it hands each task to a subagent on the task's model, reviews
+   the diff itself, runs `npm run check`, commits one task per commit, and
+   ticks the task off.
+
+| `Model:` | Used for |
+|---|---|
+| Haiku 5.5 | mechanical edits: copy, doc lines, renames, a constant |
+| Sonnet 5.5 | well-specified work in one or two files; scripts; admin UI |
+| Opus 5.5 | multi-file changes; the payment, checkout, webhook or private-bucket path; viewer UI |
+| Fable 5.2 | the orchestrator itself: planning, reviewing each task, end-to-end verification |
+
+The orchestrator stops and reports, and never does: a task marked `Owner:`,
+any `:prod` script, running a migration, merging a PR, anything destructive.
+`scripts/`, `learn/` and docs-only tasks commit to `main`; anything touching
+`src/` goes on the part's branch and ends in a PR (Cloudflare deploys `main`).
+Finished parts move to the gitignored `TASKS-archive.md`.
+
 ## Environment variables
 
 **Dev vs prod database:** `.env.local` always targets the **dev** Supabase
