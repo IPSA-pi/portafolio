@@ -36,6 +36,10 @@ async function paidDigitalSlugs(sessionId: string): Promise<string[]> {
     }
     if (orders && orders.length > 0) return orders.map((o) => o.drawing_slug);
 
+    // A free claim (POST /api/digital/free) exists only as orders rows, never
+    // in Stripe: with no row it is simply unknown, so don't ask Stripe at all.
+    if (sessionId.startsWith('free_')) return [];
+
     let session;
     try {
         session = await getStripe().checkout.sessions.retrieve(sessionId);
@@ -98,5 +102,5 @@ export async function load({ url, setHeaders }: RequestEvent) {
         };
     });
 
-    return { files };
+    return { files, free: sessionId.startsWith('free_') };
 }

@@ -10,6 +10,7 @@
     let { data } = $props();
     let files = $derived(data.files);
     let multiple = $derived(files.length > 1);
+    let free = $derived(data.free);
 </script>
 
 <!-- No `path`: the only URL this page has carries the buyer's session id, so
@@ -21,10 +22,16 @@
 
 <div class="shell max-w-2xl pb-20">
     <div class="pt-8">
-        <Notice label="Payment confirmed">
-            {multiple ? 'Your files are ready to download.' : 'Your file is ready to download.'}
-            Your receipt was sent by Link (Stripe).
-        </Notice>
+        {#if free}
+            <Notice label="Your file is ready">
+                {multiple ? 'Your files are ready to download.' : 'Your file is ready to download.'}
+            </Notice>
+        {:else}
+            <Notice label="Payment confirmed">
+                {multiple ? 'Your files are ready to download.' : 'Your file is ready to download.'}
+                Your receipt was sent by Link (Stripe).
+            </Notice>
+        {/if}
     </div>
 
     <PageHeader
@@ -69,7 +76,9 @@
 
     <h2 class="mt-10 font-mono text-label uppercase text-content-dim">Licence</h2>
     <p class="mt-3 font-body text-body text-content-dim">{DIGITAL_LICENSE}</p>
-    <p class="mt-3 font-body text-meta text-content-dim">{DIGITAL_SELLER_NOTE}</p>
+    {#if !free}
+        <p class="mt-3 font-body text-meta text-content-dim">{DIGITAL_SELLER_NOTE}</p>
+    {/if}
 
     <p class="mt-10 font-body text-body text-content-dim">
         Something wrong with a file? Email
