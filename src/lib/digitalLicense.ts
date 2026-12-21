@@ -1,8 +1,8 @@
 // The terms attached to every digital copy of a drawing — the one free with a
-// physical purchase, and (later) the one sold on its own.
+// physical purchase, the free one sent by email, and the one sold on its own.
 //
-// One constant, two display sites: the purchase-confirmation email
-// (src/routes/api/webhook/+server.ts) and the /terms page. They must say the
+// One constant, shared by the confirmation and delivery emails, the download
+// page and the /terms page. They must say the
 // same thing, so the legal page can never drift from what a buyer was actually
 // shown at purchase.
 //
@@ -16,13 +16,16 @@ export const DIGITAL_LICENSE =
     'artist.';
 
 // What the buyer actually receives, stated once so the email and /terms agree.
+// Deliberately states no pixel size: files span scan generations (260619 is
+// ~1637 × 2523 at 600 DPI; the later notebooks ~3200 × 5950 at 1200 DPI), so
+// the wording must stay true for the smallest of them.
 // Deliberately makes no claim of exclusive resolution: the gallery's -lg variant
 // is a re-encode at native resolution, so these are not pixels unavailable
 // elsewhere. What the file adds is losslessness, a print-ready density tag, a
 // named colour profile, and the licence above.
 export const DIGITAL_FILE_DESCRIPTION =
-    'a lossless PNG at full scan resolution (around 2500 × 1650 pixels, orientation varies by ' +
-    'drawing, tagged 600 DPI), which prints cleanly at postcard size and enlarges to roughly A5 at ' +
+    'a lossless PNG at the full resolution of the scan (at least 600 DPI, tagged with its print ' +
+    'density), which prints cleanly at postcard size and enlarges to at least roughly A5 at ' +
     '300 DPI';
 
 // Who the buyer's receipt says sold a paid digital file. Under Stripe Managed

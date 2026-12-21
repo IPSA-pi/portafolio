@@ -347,9 +347,10 @@ bearer credential and is never returned. A failed send deletes the row (502). Li
 the same email + slug within 24 h → `{ ok: true }`, nothing sent; ≥ 40 free claims
 site-wide in 24 h → 429 (Resend's free 100/day is shared with purchase mail). The
 download page returns `free` and shows free copy; a `free_` id with no orders row
-404s without calling Stripe. **`DIGITAL_FILE_DESCRIPTION`
-(`src/lib/digitalLicense.ts`) hard-codes "around 2500 × 1650 pixels … tagged 600
-DPI" — reword it before the first higher-resolution notebook is priced.**
+404s without calling Stripe. `DIGITAL_FILE_DESCRIPTION`
+(`src/lib/digitalLicense.ts`) states no pixel size ("at least 600 DPI"): files span
+scan generations (260619 is 1637 × 2523 at 600 DPI, free; the later notebooks are
+~3200 × 5950 at 1200 DPI, $10) — keep it true for the smallest.
 
 **Download page** `/drawing/digital?session_id=…` (`src/routes/drawing/digital/`):
 the session id is the bearer credential, so the page 404s unless it names a
