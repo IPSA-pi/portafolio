@@ -16,7 +16,8 @@
         notebookSlug: string;
         sold: boolean;
         reserved?: boolean;
-        // The paid digital file's price in cents; null/absent = not listed.
+        // The digital file: price in cents when listed, 0 when free, null/absent
+        // = no file. 0 is not falsy-"none": compare against null.
         digitalPrice?: number | null;
         compact?: boolean;
         // Compact only: a control to sit beside the primary one (Feed's
@@ -118,8 +119,11 @@
     // The compact variant drops the cents ("$20", not "$20.00"): it sits in a
     // bar that's already dense, and every price is whole dollars.
     const formattedPrice = $derived(price != null ? formatPrice(price, { compact }) : '');
+    // `digitalPrice`: listed price in cents, `0` = the file is free (delivered
+    // by email, never a paid button and never "$0"), `null` = no file. Only a
+    // positive price is the paid offer, so a free file renders no paid row.
     const digitalListed = $derived(digitalPrice != null && digitalPrice > 0);
-    const formattedDigitalPrice = $derived(digitalPrice != null ? formatPrice(digitalPrice, { compact }) : '');
+    const formattedDigitalPrice = $derived(digitalListed ? formatPrice(digitalPrice!, { compact }) : '');
 </script>
 
 <!-- This component only ever renders inside the lightbox, whose ground is black
