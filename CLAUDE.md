@@ -336,9 +336,10 @@ by writing the object first and the DB path second.
 { environment: 'dev' }`): a **remote** binding to `drawings-masters-dev`, authed
 by `wrangler login`, so dev can never reach the prod bucket.
 
-**Old prod links.** One-year Supabase signed URLs in emails sent before the R2
-cutover still work, but only while the Supabase `drawings-masters` bucket still
-holds those objects. Deleting that bucket breaks them.
+**Old prod links are dead.** One-year Supabase signed URLs in emails sent before
+the R2 cutover stopped working when the owner deleted the Supabase
+`drawings-masters` buckets (prod and dev) on 2026-12-21. Nothing reads Supabase
+for masters any more; a buyer with an old link needs a fresh one.
 
 `npm run upload-masters -- --notebook <nb>` finishes and uploads them (flatten,
 named sRGB, max lossless compression; the scanned density tag is preserved as-is)
