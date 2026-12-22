@@ -19,7 +19,7 @@ Thumbs.db
 /src/lib/assets/drawings
 
 # High-resolution PNG masters for the digital copy — uploaded to a private
-# Supabase bucket by scripts/upload-masters.js, never committed or served
+# Cloudflare R2 bucket by scripts/upload-masters.js, never committed
 /masters
 
 # Editor

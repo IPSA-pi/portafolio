@@ -51,6 +51,13 @@ The orchestrator stops and reports, and never does: a task marked `Owner:`,
 any `:prod` script, running a migration, merging a PR, anything destructive.
 `scripts/`, `learn/` and docs-only tasks commit to `main`; anything touching
 `src/` goes on the part's branch and ends in a PR (Cloudflare deploys `main`).
+A part's intro can override that for one task: Part S kept `upload-masters` on
+the branch, because the script had to ship with the code that reads R2.
+A part is not finished until the PR's CI is green (`gh pr checks`): CI runs
+`npm run check` **and `npm run build`** with no secrets and no Cloudflare login,
+so it catches what a local run can't (PR #21 passed locally and failed there;
+PR #22 was the fix). Config changes (`svelte.config.js`, `wrangler.jsonc`,
+`vite.config.ts`) are the usual cause.
 Finished parts move to the gitignored `TASKS-archive.md`.
 
 ## Environment variables
@@ -276,9 +283,16 @@ merchant of record and **presents the buyer's local currency** (MXN, EUR, USD…
 at Checkout, but the price is CAD and it **settles in CAD** — the webhook's
 `currency` is always `cad`. Tax is added **on top** by buyer location (Dashboard
 "Include tax in prices" = No, and every price is `exclusive`), so the net is a
-flat CAD price; whether tax is collected at all is Stripe's call by country
-(sandbox collected no MX IVA — verify live, TASKS P13). Never add
-`automatic_tax` to a session; MP forbids it.
+flat CAD price; whether tax is collected at all is Stripe's call by country.
+Canada and Mexico are both on MP's tax-coverage list, so a Canadian buyer sees
+**GST/HST added at Checkout** (seen on the owner's live test purchase,
+2026-12-21). That tax is charged, filed and remitted by Stripe/Link as the
+seller of record; it is not the owner's GST, and it never reaches the payout or
+`orders.amount_total`. The sandbox collected no MX IVA: Stripe's docs say MP
+applies each jurisdiction's thresholds, so a covered country can show
+`not_subject_to_tax` and MP still owns the compliance (check the first live MX
+sale's payment breakdown; TASKS P14). Never add `automatic_tax` to a session;
+MP forbids it.
 
 ## Drawing data model
 
@@ -334,7 +348,10 @@ by writing the object first and the DB path second.
 (`drawings-masters`), which is what `wrangler deploy` and the Git build ship.
 `vite dev` uses `env.dev` (`svelte.config.js` passes `platformProxy:
 { environment: 'dev' }`): a **remote** binding to `drawings-masters-dev`, authed
-by `wrangler login`, so dev can never reach the prod bucket.
+by `wrangler login`, so dev can never reach the prod bucket. **`vite dev` only**:
+`svelte.config.js` drops the option during `npm run build` (`isBuild`), because
+prerendering also starts the platform proxy and a remote binding needs a
+Cloudflare login that CI does not have. Nothing prerendered reads `MASTERS`.
 
 **Old prod links are dead.** One-year Supabase signed URLs in emails sent before
 the R2 cutover stopped working when the owner deleted the Supabase
@@ -346,7 +363,8 @@ named sRGB, max lossless compression; the scanned density tag is preserved as-is
 to the R2 bucket for the env's `DB_LABEL` (dev -> `drawings-masters-dev`,
 prod -> `drawings-masters`), then writes `digital_object_path`. Needs `npx
 wrangler login`. It skips a file when the DB row's path already equals the key
-(unless `--force`); `--verify` re-reads each object from R2 and compares sizes.
+(unless `--force`); `--verify` re-reads each object uploaded in that run from R2 and compares sizes
+(a skipped file is not checked; add `--force` to re-upload and check it).
 Not every drawing has one, and the null path is normal.
 
 **Free copy** (buyer of the original): a one-year `/api/master/<token>` link in the physical

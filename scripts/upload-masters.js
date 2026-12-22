@@ -14,7 +14,8 @@
  *   6. records the object key on drawings.digital_object_path (object first,
  *      DB second, so a row never points at a missing object).
  *
- * The density tag is left exactly as scanned (600 DPI on the current masters),
+ * The density tag is left exactly as scanned (600 DPI for 260619, 1200 DPI for
+ * the later notebooks),
  * so a print dialog defaults to the drawing's real physical size. The buyer can
  * print any size they like; the tag only sets the default.
  *
@@ -47,6 +48,7 @@
  * Required env vars (.env.local):
  *   SUPABASE_URL
  *   SUPABASE_SERVICE_ROLE_KEY
+ *   DB_LABEL   dev | prod: picks the bucket
  */
 
 import { createClient } from '@supabase/supabase-js';
