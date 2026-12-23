@@ -58,6 +58,11 @@ A part is not finished until the PR's CI is green (`gh pr checks`): CI runs
 so it catches what a local run can't (PR #21 passed locally and failed there;
 PR #22 was the fix). Config changes (`svelte.config.js`, `wrangler.jsonc`,
 `vite.config.ts`) are the usual cause.
+The GitHub ruleset `protect main` enforces this: a PR can't merge until the
+`check` job is green. Repository admins bypass it so docs and `scripts/` can
+still be pushed straight to `main` (the push prints `Bypassed rule violations`,
+which is expected). Agents must never use that bypass to merge a PR
+(`gh pr merge --admin`), force-push `main` or delete it.
 Finished parts move to the gitignored `TASKS-archive.md`.
 
 ## Environment variables
