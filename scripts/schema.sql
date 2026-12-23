@@ -189,6 +189,10 @@ CREATE TABLE orders (
     -- pre-tax.
     kind               TEXT        NOT NULL DEFAULT 'original'
                        CONSTRAINT orders_kind_check CHECK (kind IN ('original', 'digital')),
+    -- When Resend accepted the buyer's delivery email. Paid digital rows
+    -- only; null for originals and free claims (except free claims that
+    -- predate the column, stamped by its backfill; nothing reads those).
+    delivered_at       TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (stripe_session_id, drawing_slug)
 );
@@ -238,6 +242,18 @@ ALTER TABLE orders
 ALTER TABLE orders
     ADD COLUMN IF NOT EXISTS shipping_method TEXT,
     ADD COLUMN IF NOT EXISTS shipping_cents  INT;
+*/
+
+-- Migration (DBs whose orders table predates the delivery marker, 2026-12-22).
+-- Also kept as a standalone file:
+-- scripts/migrations/2026-12-22-orders-delivered-at.sql
+/*
+ALTER TABLE orders
+    ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
+
+UPDATE orders
+    SET delivered_at = created_at
+    WHERE kind = 'digital' AND delivered_at IS NULL;
 */
 
 -- Migration (DBs whose releases table predates Spotify enrichment, 2026-07-17):
