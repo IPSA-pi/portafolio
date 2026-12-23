@@ -182,13 +182,21 @@ It's public (footer link + sitemap entry) — there's no draft gate and no
   (`src/lib/server/digitalOrders.ts`), else `fulfillOrder`. `expired` /
   `async_payment_failed` have no digital branch — release is a no-op for a
   digital session by the metadata contract. `fulfillDigitalOrder` is the
-  opposite of the physical path on failure: its **idempotency is the `orders`
-  unique constraint** (`upsert … ignoreDuplicates` on `stripe_session_id,
-  drawing_slug`), the insert comes first, and a failed insert or read → 500 so
-  Stripe retries (nothing has happened yet). Once the row is in, emails go
-  through `allSettled` with labelled failure logging and can't 500. Known gap:
-  if the insert commits but its response is lost, the retry sees a replay and
-  sends no email (fix needs a delivery-marker column; TASKS P14)
+  opposite of the physical path on failure, and has two guards. **Recording**:
+  the `orders` unique constraint (`upsert … ignoreDuplicates` on
+  `stripe_session_id, drawing_slug`); a failed read or insert → 500, so Stripe
+  retries. **Mailing**: an atomic claim on `orders.delivered_at` (`UPDATE …
+  WHERE delivered_at IS NULL`); no rows claimed = already delivered, so no
+  email. The customer email goes first: if it fails, the claim is released
+  (`delivered_at` back to null) and the webhook **500s on purpose** so Stripe
+  retries. The artist email goes second and is only logged on failure. So a
+  retry after a lost insert response still mails the buyer. What remains: if
+  the claim commits but the send never runs (lost claim response, Worker
+  killed in between, failed release), the row reads as delivered with no
+  email. On a DB without the column
+  (`scripts/migrations/2026-12-22-orders-delivered-at.sql`) the claim fails
+  with PGRST204/42703 and it falls back to mailing the rows just inserted,
+  both emails log-only
 - `src/lib/server/reservations.ts` — `STALE_RESERVATION_MS` (35 min, the
   single source of truth for "how old is a dead reservation") and
   `releaseSessionReservations(session)`, shared by the webhook and the
@@ -265,7 +273,13 @@ It's public (footer link + sitemap entry) — there's no draft gate and no
   `amount_total = 0`, `stripe_session_id = 'free_<uuid>'` and `customer_email`. Admin sales shows a "Digital" chip, no address
   and no ship control for these, a `kind` CSV column, and its "drawings sold"
   tile counts originals only. Free claims are not sales: excluded from the
-  order count and average, listed under "Free downloads"
+  order count and average, listed under "Free downloads". `delivered_at` =
+  Resend accepted the buyer's email; meaningful for **paid digital rows only**
+  (null on originals and new free claims, and nothing reads it there; the
+  migration backfilled the digital rows that already existed). A paid digital
+  order still null after 15 minutes gets an "Email not sent" chip in admin
+  sales, and it is the CSV's last column. `/admin/sales/ship` answers 400 for
+  any `kind = 'digital'` session
 
 ## Currency
 
