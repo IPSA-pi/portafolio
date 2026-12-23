@@ -180,10 +180,36 @@ function buildDigitalArtistEmail(items: DigitalItem[], customerName: string, cus
 </html>`;
 }
 
+// Undo a delivery claim after a failed customer email, so Stripe's retry can
+// claim the rows again. Best effort: never throws, because the caller is about
+// to 500 anyway. If it fails, the rows stay marked delivered and no retry will
+// mail them, so the log line is the only trace.
+async function releaseDeliveryClaim(sessionId: string, slugs: string[]) {
+    const logFailure = (reason: unknown) =>
+        console.error(`Error releasing delivery claim on ${slugs.join(', ')} for session ${sessionId} — buyer NOT emailed, retries will skip them:`, reason);
+    try {
+        const { error: releaseError } = await getSupabase()
+            .from('orders')
+            .update({ delivered_at: null })
+            .eq('stripe_session_id', sessionId)
+            .eq('kind', 'digital')
+            .in('drawing_slug', slugs);
+        if (releaseError) logFailure(releaseError);
+    } catch (e) {
+        logFailure(e);
+    }
+}
+
 /**
  * Fulfil a paid digital-file session: one `kind = 'digital'` orders row per
- * file, then the two emails. Touches nothing on `drawings` — a file has no
- * `sold` flag to flip and no reservation to clear.
+ * file, then the buyer's email, then the artist's. Touches nothing on
+ * `drawings` — a file has no `sold` flag to flip and no reservation to clear.
+ *
+ * Two guards, because recording and mailing can fail separately: the orders
+ * unique constraint keeps a sale from being recorded twice, and an atomic claim
+ * on `orders.delivered_at` keeps the buyer from being mailed twice. Throws a
+ * 500, so Stripe retries, until the sale is recorded and Resend has accepted
+ * the buyer's email. The artist email is only ever logged.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function fulfillDigitalOrder(session: any) {
@@ -219,11 +245,11 @@ export async function fulfillDigitalOrder(session: any) {
     const customerEmail = session.customer_details?.email;
     const customerName  = session.customer_details?.name || 'there';
 
-    // Idempotency guard = the orders unique constraint. There is no sold flag
-    // to flip atomically here (the same file sells to any number of buyers), so
-    // (stripe_session_id, drawing_slug) is the only thing that can tell a first
-    // delivery from a replay: ON CONFLICT DO NOTHING, and only the rows this
-    // call actually inserted come back.
+    // Guard for RECORDING the sale = the orders unique constraint. There is no
+    // sold flag to flip atomically here (the same file sells to any number of
+    // buyers), so ON CONFLICT DO NOTHING on (stripe_session_id, drawing_slug)
+    // makes a replay a no-op. The rows this call actually inserted come back,
+    // but only the missing-column fallback below reads them.
     //
     // amount_total is that file's own digital_price_cents, pre-tax — never the
     // session total (see buildDigitalArtistEmail).
@@ -249,24 +275,43 @@ export async function fulfillDigitalOrder(session: any) {
     // is only logged. There, the sold-flip has already committed and is the
     // record of the sale; a retry would no-op on it, so throwing gains nothing.
     // Here the orders row IS the record (and what the download page reads), and
-    // nothing else has happened yet: no email has gone out. A 500 makes Stripe
-    // retry, and the retry starts from a clean slate.
+    // no email has gone out, so a 500 makes Stripe retry safely. That holds even
+    // if the insert committed and only its response was lost: the retry inserts
+    // nothing, but the rows are still unclaimed, so it mails them.
     //
-    // Known gap: if the insert committed but its response was lost (a timeout
-    // comes back here as `insertError`), the retry finds the rows already
-    // there and returns below without mailing. Telling that apart from a real
-    // replay needs a delivery marker on the row; until one exists the buyer
-    // still has the success redirect and Link's receipt, and the order shows
-    // in /admin/sales.
+    // The same reasoning makes a failed CUSTOMER email fatal further down: the
+    // email is the delivery, and undoing the claim lets a retry send it.
     if (insertError) {
         console.error(`Error inserting digital order records for ${slugs.join(', ')}:`, insertError);
         throw error(500, 'Failed to record digital sale');
     }
 
-    // Nothing inserted: this session was already fulfilled (a Stripe retry or a
+    // Guard for MAILING = this claim. One UPDATE, so when two deliveries race
+    // only one gets each row back. An error is fatal: nothing has been sent yet.
+    const { data: claimed, error: claimError } = await getSupabase()
+        .from('orders')
+        .update({ delivered_at: new Date().toISOString() })
+        .eq('stripe_session_id', session.id)
+        .eq('kind', 'digital')
+        .is('delivered_at', null)
+        .select('drawing_slug');
+
+    // delivered_at is newer than the table. On a DB without it, fall back to the
+    // behaviour from before it existed: mail only the rows just inserted, and
+    // log a failed send rather than throw, since a retry would insert nothing
+    // and so mail nothing.
+    const markerMissing = claimError?.code === 'PGRST204' || claimError?.code === '42703';
+    if (markerMissing) {
+        console.error('orders.delivered_at missing — run scripts/migrations/2026-12-22-orders-delivered-at.sql. Mailing without the delivery marker.');
+    } else if (claimError) {
+        console.error(`Error claiming delivery of ${slugs.join(', ')} for session ${session.id}:`, claimError);
+        throw error(500, 'Failed to claim digital delivery');
+    }
+
+    // Nothing to mail: this session was already fulfilled (a Stripe retry or a
     // manual resend). Stay quiet — no second email.
-    const insertedSlugs = new Set((inserted ?? []).map((o) => o.drawing_slug));
-    const fulfilled = items.filter((i) => insertedSlugs.has(i.slug));
+    const toMail = new Set(((markerMissing ? inserted : claimed) ?? []).map((o) => o.drawing_slug));
+    const fulfilled = items.filter((i) => toMail.has(i.slug));
     if (fulfilled.length === 0) {
         console.log(`Digital files already fulfilled by this session, skipping: ${slugs.join(', ')}`);
         return;
@@ -274,41 +319,45 @@ export async function fulfillDigitalOrder(session: any) {
     const fulfilledSlugs = fulfilled.map((i) => i.slug);
     console.log(`Digital files sold: ${fulfilledSlugs.join(', ')}`);
 
-    // From here on the sale is committed and a retry would be a silent replay,
-    // so — as in the physical path — a failed send is logged for manual
-    // follow-up, never thrown. Labelled so the log names which email was lost.
-    //
-    // getResend() itself throws when RESEND_API_KEY is unset. Called inside an
-    // async function so that becomes a rejected send — logged below with its
-    // label — rather than a 500 after the insert, which Stripe would retry
-    // into the "already fulfilled" branch above: no email and no log line.
+    // Reports success instead of throwing, and logs a failure with its label so
+    // the log names which email was lost. getResend() is called inside the try
+    // because it throws when RESEND_API_KEY is unset: that is a failed send
+    // like any other, not a crash that would skip the unclaim below.
     type EmailPayload = Parameters<ReturnType<typeof getResend>['emails']['send']>[0];
-    const sendEmail = async (payload: EmailPayload) => getResend().emails.send(payload);
+    const sendEmail = async (label: string, payload: EmailPayload): Promise<boolean> => {
+        try {
+            // Resend resolves with an `error` field rather than rejecting; check both.
+            const { error: sendError } = await getResend().emails.send(payload);
+            if (!sendError) return true;
+            console.error(`Error sending ${label} for ${fulfilledSlugs.join(', ')}:`, sendError);
+        } catch (e) {
+            console.error(`Error sending ${label} for ${fulfilledSlugs.join(', ')}:`, e);
+        }
+        return false;
+    };
 
-    const emailSends: { label: string; send: Promise<{ error: unknown }> }[] = [];
+    // No address on the session: nothing to deliver, so the claim stands.
     if (customerEmail) {
-        emailSends.push({ label: 'digital customer confirmation', send: sendEmail({
+        const delivered = await sendEmail('digital customer confirmation', {
             from:    'Ian Sebelius <no-reply@iansebelius.com>',
             to:      customerEmail,
             subject: fulfilled.length > 1 ? `Your digital files (${fulfilled.length})` : `Your digital file — ${fulfilled[0].title}`,
             html:    buildDigitalCustomerEmail(customerName, fulfilled, downloadPageUrl(session)),
-        }) });
+        });
+        if (!delivered && !markerMissing) {
+            await releaseDeliveryClaim(session.id, fulfilledSlugs);
+            throw error(500, 'Failed to send digital delivery email');
+        }
     }
-    emailSends.push({ label: 'digital artist notification', send: sendEmail({
+
+    // Second, and only once the buyer's email is settled: a customer failure
+    // above throws before this is sent, so Stripe's retries can't notify the
+    // artist twice. Never fatal: by now the buyer has their file, and the sale
+    // shows in /admin/sales either way.
+    await sendEmail('digital artist notification', {
         from:    'Store <no-reply@iansebelius.com>',
         to:      'sebeliusancira@gmail.com',
         subject: fulfilled.length > 1 ? `Sold: ${fulfilled.length} digital files` : `Sold: digital file ${fulfilledSlugs[0]}`,
         html:    buildDigitalArtistEmail(fulfilled, customerName, customerEmail ?? 'unknown'),
-    }) });
-
-    const results = await Promise.allSettled(emailSends.map((e) => e.send));
-    results.forEach((result, i) => {
-        const { label } = emailSends[i];
-        // Resend resolves with an `error` field rather than rejecting; check both.
-        if (result.status === 'rejected') {
-            console.error(`Error sending ${label} for ${fulfilledSlugs.join(', ')}:`, result.reason);
-        } else if (result.value?.error) {
-            console.error(`Error sending ${label} for ${fulfilledSlugs.join(', ')}:`, result.value.error);
-        }
     });
 }

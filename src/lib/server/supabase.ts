@@ -85,6 +85,11 @@ export type Order = {
     // 'digital' rows have null shipping_address/shipped_at; amount_total is
     // digital_price_cents, pre-tax. Defaults to 'original' in the DB.
     kind: 'original' | 'digital';
+    // When Resend accepted the buyer's delivery email. Meaningful only for PAID
+    // digital rows (null = not delivered yet); nothing reads it for originals
+    // or free claims. Optional in the type as well: a DB that hasn't run the
+    // 2026-12-22 migration returns rows without it.
+    delivered_at?: string | null;
     created_at: string;
 };
 
