@@ -309,10 +309,12 @@ Uploads every convention-named webp under `src/lib/assets/drawings/` to the `dra
 ```sh
 npm run upload               # dev
 npm run upload -- --force    # overwrite files that already exist in Storage
+npm run upload -- --notebook 260619          # only that notebook's folder
+npm run upload -- --notebook 260619 --force  # overwrite only that notebook
 npm run upload:prod
 ```
 
-Needs `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`. Idempotent: existing files are skipped unless `--force`. Exits 1 if anything failed — check the `Uploaded / Skipped / Failed` summary line.
+Needs `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`. Idempotent: existing files are skipped unless `--force`. `--notebook <nb>` limits the run to `src/lib/assets/drawings/<nb>/`, so `--force` then overwrites only that notebook; a missing value or an unknown notebook exits 1 before anything is uploaded. Exits 1 if anything failed — check the `Uploaded / Skipped / Failed` summary line.
 
 ### `upload-masters.js` — push PNG masters to the **private** R2 bucket
 
