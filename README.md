@@ -225,6 +225,8 @@ For future notebooks, consider scanning the master pass at **1200 DPI if — and
 4. **Crop consistently** — to the paper edge, or to the artwork with a fixed margin. Aspect ratios in `260619` currently span 0.554–0.649 because crops were framed individually, which is why the single notebook-wide `width_cm` / `height_cm` in `scripts/metadata/260619.json` is wrong for many of its drawings.
 5. **Name each crop to its slug** (`260619_01.png`, per the convention above) and save it into `src/lib/assets/drawings/{notebook}/`. No rename step, and the pipeline picks it up as-is.
 
+For scans holding several loose sheets, [`crop-scans.js`](#crop-scansjs--cut-the-sheets-out-of-multi-sheet-scans) does all of the above in one pass, with every file the same size.
+
 **Export PNG, not WebP.** `standardize-images.js` accepts `.png` as a source, so the variants get derived from a lossless master in a single encode. Hand it a lossy WebP instead and `-lg` — the file the gallery actually displays full-screen — is a *second* lossy generation over the first. Lossy formats aren't idempotent: re-encoding compounds artifacts, and ballpoint linework is exactly the high-frequency content that suffers. Lossless in, lossy out, once.
 
 The PNGs stay local and are safe to keep there: `.gitignore` covers `/src/lib/assets/drawings`, and `upload.js` matches `.webp` only, so a PNG is never pushed to the public bucket. They double as your print and sale masters.
@@ -260,6 +262,7 @@ New music:  scrape → enrich (Tidal) → enrich:spotify → enrich:apple
 
 | Script | Wrappers | Writes to |
 |---|---|---|
+| `crop-scans.js` | *none: run with `node`* | filesystem only |
 | `rename.js` | `rename`, `rename:apply` | filesystem only |
 | `upload.js` | `upload`, `upload:prod` | Storage `drawings` bucket |
 | `upload-masters.js` | `upload-masters`, `upload-masters:prod` | R2 `drawings-masters` / `drawings-masters-dev` (private, by `DB_LABEL`), `drawings.digital_object_path` |
@@ -271,6 +274,22 @@ New music:  scrape → enrich (Tidal) → enrich:spotify → enrich:apple
 | `enrich-music.js` | `enrich`, `enrich:dry`; in `enrich:all(:prod)` | `releases` Tidal columns |
 | `enrich-spotify.js` | `enrich:spotify`, `enrich:spotify:dry`; in `enrich:all(:prod)` | `releases` Spotify columns |
 | `enrich-apple.js` | `enrich:apple`, `enrich:apple:dry`; in `enrich:all(:prod)` | `releases` Apple columns |
+
+### `crop-scans.js` — cut the sheets out of multi-sheet scans
+
+Turns scans of several loose 3 × 5 in sheets into one PNG per drawing: each sheet straightened and centred on a fixed canvas (torn edge and rounded corners kept), flattened, sRGB, compression 9, with the scan's own DPI tag. A JSON manifest records where every sheet is; the scans are only read. No env file and no database, so no npm wrapper.
+
+```sh
+# 1. propose a manifest and look at it (scratch/ is wherever you like)
+node scripts/crop-scans.js scratch/260909.json /path/to/scans/260909_1-4.png --detect --preview scratch/preview.jpg
+# 2. after fixing anything by hand, check again, then write
+node scripts/crop-scans.js scratch/260909.json --preview scratch/preview.jpg
+node scripts/crop-scans.js scratch/260909.json --write
+```
+
+A new manifest takes its `notebook` from the file name, `scanDir` from the first scan, `outDir` = `src/lib/assets/drawings/{notebook}` and a 3.2 × 5.2 in canvas (3840 × 6240 px at 1200 DPI). Per sheet it holds `n` (drawing number), `scan`, `cx` / `cy` (centre of the paper, scan pixels), `angle` (degrees clockwise that squares the ruled lines), and optionally `turn` (90 / 180 / 270, a clockwise quarter-turn for sheets scanned sideways or upside down) and `skip: true` (on the scan but not in the notebook).
+
+`--detect` is a proposal and never writes a PNG: always check the preview, which frames each crop at the canvas border. It finds sheets by their ruled lines, so it expects lined paper, and it numbers them in reading order. Re-running it updates `cx` / `cy` / `angle` and keeps your `n`, `turn` and `skip`; it does overwrite hand-nudged positions. `--write` refuses to replace existing files unless `--force`.
 
 ### `rename.js` — migrate filenames to the current convention
 
