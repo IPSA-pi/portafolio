@@ -222,7 +222,7 @@ For future notebooks, consider scanning the master pass at **1200 DPI if — and
 1. **Flatten before export.** GIMP: Image → Flatten Image. Photoshop: Layer → Flatten Image, or uncheck Transparency in Export As. A scan is opaque, so this is visually a no-op — it just stops the file carrying a dead fourth channel.
 2. **PNG, compression level 9.** GIMP has a 0–9 slider; Photoshop offers Smallest/Slow vs Fastest/Large. This is pure file size at identical pixels — a typical crop goes from 7.7 MB to 3.2 MB.
 3. **Convert to sRGB on export.** Cropping tools tend to stamp their own unnamed profile; naming sRGB explicitly means a print shop never has to guess at colour.
-4. **Crop consistently** — to the paper edge, or to the artwork with a fixed margin. Aspect ratios in `260619` currently span 0.554–0.649 because crops were framed individually, which is why the single notebook-wide `width_cm` / `height_cm` in `scripts/metadata/260619.json` is wrong for many of its drawings.
+4. **Crop consistently** — to the paper edge, or to the artwork with a fixed margin, so every file in a notebook has the same size. A single notebook-wide `width_cm` / `height_cm` in the sidecar is only right if they do (`260619` was first cropped by hand, to aspect ratios of 0.554–0.649, and was re-cropped to one size on 2026-12-22).
 5. **Name each crop to its slug** (`260619_01.png`, per the convention above) and save it into `src/lib/assets/drawings/{notebook}/`. No rename step, and the pipeline picks it up as-is.
 
 For scans holding several loose sheets, [`crop-scans.js`](#crop-scansjs--cut-the-sheets-out-of-multi-sheet-scans) does all of the above in one pass, with every file the same size.

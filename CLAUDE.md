@@ -424,7 +424,7 @@ site-wide in 24 h → 429 (Resend's free 100/day is shared with purchase mail). 
 download page returns `free` and shows free copy; a `free_` id with no orders row
 404s without calling Stripe. `DIGITAL_FILE_DESCRIPTION`
 (`src/lib/digitalLicense.ts`) states no pixel size ("at least 600 DPI"): files span
-scan generations (260619 is 1637 × 2523 at 600 DPI, free; the later notebooks are
+scan generations (260619's published masters are 1637 × 2523 at 600 DPI, free; the later notebooks are
 ~3200 × 5950 at 1200 DPI, $10) — keep it true for the smallest.
 
 **Download page** `/drawing/digital?session_id=…` (`src/routes/drawing/digital/`):
@@ -553,10 +553,13 @@ new notebook — `standardize-images.js` derives the lossy variants from them, s
 lossy source makes `-lg` a second generation of loss. Scanner and export
 settings: README → "Scanning and exporting".
 
-**`260619` is the exception and stays that way.** Its sources are lossy WebP
-from before the PNG workflow existed, so its `-lg` is a double encode. Re-exporting
-was considered and **declined** (2026-08-13) — the loss isn't visible at gallery
-sizes and the masters are fine for print. Don't propose it again, and don't treat
-the mismatch as a bug. Both formats are supported on purpose: `seed.js` discovers
-`.png` or `.webp`, and `standardize-images.js` only has to choose when one slug
-has both.
+**`260619` was re-cropped from its scans (2026-12-22, owner request).** Its
+sources are now lossless PNG like any other notebook: the whole sheet,
+straightened and centred on 1920 × 3120 px at 600 DPI, made by
+`scripts/crop-scans.js` from `scripts/crops/260619.json` (`260909` is the same
+framing at 1200 DPI). The old hand-framed lossy WebP crops are kept outside the
+repo in `~/portafolio-backups/260619-crops-2026-12-22/`. Dev shows the new
+crops; prod and the free-file masters in R2 (made from the old crops,
+1637 × 2523) keep the old ones until the owner publishes. Both `.png` and `.webp`
+sources are supported on purpose: `seed.js` discovers either, and
+`standardize-images.js` only has to choose when one slug has both.
