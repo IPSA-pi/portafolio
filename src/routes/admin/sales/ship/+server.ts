@@ -74,6 +74,23 @@ export const POST = async ({ request, locals }) => {
         throw error(400, 'Missing sessionId');
     }
 
+    // A digital order (paid file or free claim) has nothing to post, so it
+    // must never be stamped or told a package is on its way. A session is
+    // all-digital or all-original by construction, so any digital row refuses it.
+    const { data: rows, error: readError } = await getSupabase()
+        .from('orders')
+        .select('kind')
+        .eq('stripe_session_id', sessionId);
+
+    if (readError) {
+        console.error(`Error reading order kind for session ${sessionId}:`, readError);
+        throw error(500, 'Failed to mark shipped');
+    }
+
+    if (rows?.some((r) => r.kind === 'digital')) {
+        throw error(400, 'Digital orders are not shipped');
+    }
+
     // .is('shipped_at', null) makes this idempotent: a double submit (or a
     // second tab) finds no unshipped rows and skips the email instead of
     // re-stamping and re-notifying the buyer.

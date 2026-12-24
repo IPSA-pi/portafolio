@@ -207,7 +207,9 @@ async function fulfillOrder(session: any) {
         // runs — the emails below need it; the orders insert still uses only
         // slug + price_cents. digital_object_path rides along for the free
         // download link, and stays server-side: it names an object in a private
-        // bucket and is never sent anywhere but into createSignedUrl.
+        // bucket. It is only handed to signDownloads, which uses it as a
+        // "has a master" check and never puts it in the link (the link
+        // carries the slug).
         .select('slug, price_cents, title, year, medium, width_cm, height_cm, digital_object_path');
 
     if (updateError) {

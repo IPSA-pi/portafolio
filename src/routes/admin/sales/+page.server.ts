@@ -48,6 +48,9 @@ export type RecentOrder = {
     // Free digital claim (stripe_session_id 'free_<uuid>') — not a sale. These
     // are kept out of recentOrders and listed separately as FreeClaim.
     free: boolean;
+    // Paid digital order whose delivery email Resend never accepted (any row of
+    // the session). Stays false on a DB without orders.delivered_at.
+    emailNotSent: boolean;
 };
 
 export type FreeClaim = {
@@ -58,6 +61,10 @@ export type FreeClaim = {
 };
 
 const isFreeClaim = (o: { stripe_session_id: string }) => o.stripe_session_id.startsWith('free_');
+
+// How old an unstamped digital order must be before it is flagged: younger than
+// this, the webhook may still be in flight.
+const UNDELIVERED_AFTER_MS = 15 * 60 * 1000;
 
 export const load: PageServerLoad = async () => {
     try {
@@ -135,9 +142,19 @@ export const load: PageServerLoad = async () => {
                     paymentMethod: o.payment_method ?? null,
                     digital: o.kind === 'digital',
                     free: false,
+                    emailNotSent: false,
                 } as RecentOrder);
             g.slugs.push(o.drawing_slug);
             g.amount += o.amount_total ?? 0;
+            // Strictly null: without the column the key is absent (undefined),
+            // which means unknown, not undelivered.
+            if (
+                o.kind === 'digital' &&
+                o.delivered_at === null &&
+                now - new Date(o.created_at).getTime() > UNDELIVERED_AFTER_MS
+            ) {
+                g.emailNotSent = true;
+            }
             grouped.set(o.stripe_session_id, g);
         }
         const recentOrders = [...grouped.values()].slice(0, 25);
@@ -260,8 +277,9 @@ function buildOrdersCsv(orders: Array<{
     kind?: string | null;
     shipping_method?: string | null;
     shipping_cents?: number | null;
+    delivered_at?: string | null;
 }>): string {
-    const header = ['date', 'session_id', 'slug', 'amount_cad', 'customer_name', 'customer_email', 'address', 'shipped_at', 'tracking_number', 'payment_method', 'kind', 'shipping_method', 'shipping_cad'];
+    const header = ['date', 'session_id', 'slug', 'amount_cad', 'customer_name', 'customer_email', 'address', 'shipped_at', 'tracking_number', 'payment_method', 'kind', 'shipping_method', 'shipping_cad', 'delivered_at'];
     const rows = orders.map((o) => [
         o.created_at,
         o.stripe_session_id,
@@ -277,6 +295,7 @@ function buildOrdersCsv(orders: Array<{
         o.shipping_method ?? '',
         // Per order, repeated on each of its rows — don't total this column.
         o.shipping_cents != null ? (o.shipping_cents / 100).toFixed(2) : '',
+        o.delivered_at ?? '',
     ]);
     return [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }

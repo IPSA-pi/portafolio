@@ -173,6 +173,11 @@
                                             {o.free ? 'Free file' : 'Digital'}
                                         </span>
                                     {/if}
+                                    {#if o.emailNotSent}
+                                        <span class="mb-1 inline-flex items-center border border-signal px-2 py-0.5 font-mono text-label uppercase text-signal">
+                                            Email not sent
+                                        </span>
+                                    {/if}
                                     {#if o.customerName || !o.free}
                                         <div class="truncate font-medium text-content">
                                             {o.customerName || 'Unknown buyer'}
