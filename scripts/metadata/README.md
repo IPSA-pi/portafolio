@@ -40,6 +40,7 @@ exactly as it did before this existed: the slug is the display fallback.
 Create one file per folder under `src/lib/assets/drawings/`. Today:
 
 - `260619.json`
+- `260909.json`
 - `negro_1.json`
 
 `260619` is a `yymmdd` folder name, so its year is known (2026). `negro_1`
