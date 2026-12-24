@@ -236,7 +236,10 @@ function blankNeighbours(data, width, height, sheet, sheets, dpi, scale, lid) {
             );
             const sx = sheet.cx + dx;
             const sy = sheet.cy + dy;
-            if (onSheet(sheet, sx, sy, dpi, margin)) continue;
+            // The perforated (left) side can fall short of 3 in, so a close neighbour
+            // may show just inside it: that band is not protected.
+            const u = rotate(dx, dy, rotationOf(sheet))[0];
+            if (u > -(SHEET_IN.width / 2 - 0.1) * dpi && onSheet(sheet, sx, sy, dpi, margin)) continue;
             if (!near.some((s) => onSheet(s, sx, sy, dpi, margin))) continue;
             const i = (y * width + x) * 3;
             data[i] = lid.r;
