@@ -15,7 +15,7 @@
         <a href="/" class="font-mono text-label uppercase text-content-dim transition-colors hover:text-signal">← Back</a>
 
         <h1 class="mt-6 text-display text-content">Terms of Service</h1>
-        <p class="mt-3 font-mono text-label uppercase text-content-dim">Effective date: July 1, 2026</p>
+        <p class="mt-3 font-mono text-label uppercase text-content-dim">Effective date: December 30, 2026</p>
 
         <p class="mt-6 font-body text-body text-content">
             These Terms of Service govern your use of <em>iansebelius.com</em> and any purchase made through the store. By accessing the site or completing a purchase, you agree to these terms. The site is operated by Ian Sebelius.
@@ -40,7 +40,7 @@
                     <li>Creating derivative works based on any artwork sold through this store.</li>
                 </ul>
                 <p class="mt-3 font-body text-body text-content">
-                    Section 5 grants a narrow exception to the first item for the digital copy included with a purchase: you may print it for personal use and share the image on personal social media with credit. The remaining prohibitions apply to the digital copy exactly as they do to the original.
+                    Section 5 grants a narrow exception to the first item for digital copies, whether included with an original, bought on their own, or offered free: you may print a digital copy for personal use and share the image on personal social media with credit. The remaining prohibitions apply to digital copies exactly as they do to originals.
                 </p>
             </div>
 
@@ -53,7 +53,7 @@
                     Every purchase of an original work also includes, at no additional cost, a high-resolution digital copy of that work. See section 5.
                 </p>
                 <p class="mt-3 font-body text-body text-content">
-                    Digital files can also be bought on their own, priced in CAD, by buyers in any country supported by Stripe's Managed Payments. Tax is added at checkout based on the buyer's location, and checkout may display the price in the buyer's local currency. Original works remain available to Canadian addresses only (section 3).
+                    Digital files can also be bought on their own, priced in CAD, by buyers in any country supported by Stripe's Managed Payments. Tax is added at checkout based on the buyer's location, and checkout may display the price in the buyer's local currency. Original works ship to the countries listed in section 3.
                 </p>
             </div>
 
