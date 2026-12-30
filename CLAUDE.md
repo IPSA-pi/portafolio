@@ -424,8 +424,8 @@ site-wide in 24 h → 429 (Resend's free 100/day is shared with purchase mail). 
 download page returns `free` and shows free copy; a `free_` id with no orders row
 404s without calling Stripe. `DIGITAL_FILE_DESCRIPTION`
 (`src/lib/digitalLicense.ts`) states no pixel size ("at least 600 DPI"): files span
-scan generations (260619's published masters are 1637 × 2523 at 600 DPI, free; the later notebooks are
-~3200 × 5950 at 1200 DPI, $10) — keep it true for the smallest.
+scan generations (260619's masters are 1920 × 3120 at 600 DPI, free; the 1200 DPI notebooks are
+~3200 × 5950 to 3840 × 6240, $10) — keep it true for the smallest.
 
 **Download page** `/drawing/digital?session_id=…` (`src/routes/drawing/digital/`):
 the session id is the bearer credential, so the page 404s unless it names a
@@ -558,8 +558,10 @@ sources are now lossless PNG like any other notebook: the whole sheet,
 straightened and centred on 1920 × 3120 px at 600 DPI, made by
 `scripts/crop-scans.js` from `scripts/crops/260619.json` (`260909` is the same
 framing at 1200 DPI). The old hand-framed lossy WebP crops are kept outside the
-repo in `~/portafolio-backups/260619-crops-2026-12-22/`. Dev shows the new
-crops; prod and the free-file masters in R2 (made from the old crops,
-1637 × 2523) keep the old ones until the owner publishes. Both `.png` and `.webp`
+repo in `~/portafolio-backups/260619-crops-2026-12-22/`. Published by the owner
+on 2026-12-30: dev and prod both show the new crops, and the free-file masters
+in R2 (dev and prod) are the new whole-sheet PNGs. The old masters (hand crops,
+1637 × 2523) are in `~/portafolio-backups/260619-masters-old-2026-12-30/`;
+anyone who downloaded before that date has the old file. Both `.png` and `.webp`
 sources are supported on purpose: `seed.js` discovers either, and
 `standardize-images.js` only has to choose when one slug has both.
