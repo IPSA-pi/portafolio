@@ -10,7 +10,7 @@
 </svelte:head>
 
 <!-- bg-surface stays on this wrapper: an error can render on a route whose
-     <main> is transparent over the background video (home, text2binary). -->
+     <main> isn't bg-surface (home's video, text2binary's grey). -->
 <div class="shell flex min-h-screen items-center justify-center bg-surface">
   <div class="text-center">
     <p class="font-mono text-label uppercase text-content-dim">Error {status}</p>

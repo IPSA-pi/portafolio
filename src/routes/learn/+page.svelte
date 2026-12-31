@@ -16,7 +16,7 @@
 />
 
 <!-- No page background of its own: the layout's <main> already paints
-     bg-surface on this route, which blocks the fixed background video. The
+     bg-surface on this route. The
      reading column sits inside .shell without re-centering, so it stays
      aligned with the nav logo. -->
 <div class="shell pb-20">

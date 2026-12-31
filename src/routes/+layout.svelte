@@ -31,14 +31,18 @@
     }))
   );
 
-  // The hero video below is `-z-10`, which paints above the canvas background
-  // that <body> propagates — so it shows through <main> on every route. Home,
-  // Text2Binary and Video want that (their text is white by design). Ordinary
-  // content pages don't: in light mode their near-black text landed on the dark
-  // video and was unreadable, so they get an opaque light surface instead.
-  // Dark mode keeps the video, where white-on-video reads fine.
-  let videoForward = $derived(
-    segments.length === 0 || segments[0] === 'text2binary' || segments[0] === 'video'
+  // The background video belongs to the home page only: elsewhere it isn't
+  // mounted at all, so nothing downloads or decodes behind the content.
+  let isHome = $derived($page.url.pathname === '/');
+
+  // Home stays transparent so the video (`-z-10`) shows through <main>.
+  // Text2Binary and Video are white-on-dark in both themes. Text2Binary is grey,
+  // not black, because its zero bits are black squares.
+  let mainBg = $derived(
+    isHome ? ''
+      : segments[0] === 'text2binary' ? 'bg-neutral-700'
+      : segments[0] === 'video' ? 'bg-black'
+      : 'bg-surface'
   );
 
   onMount(() => {
@@ -75,30 +79,32 @@
   ></button>
 {/if}
 
-<!-- Persistent background video -->
-<video
-  autoplay
-  loop
-  muted
-  playsinline
-  poster="/home/hero-poster.webp"
-  class="fixed inset-0 w-full h-full object-cover -z-10"
->
-  <source src="/home/hero.webm" type="video/webm" />
-  <source src="/home/hero.mp4" type="video/mp4" />
-</video>
-<!-- Overlay video: different loop length than hero.webm (3.295s) so the blend never repeats -->
-<video
-  autoplay
-  loop
-  muted
-  playsinline
-  class="fixed inset-0 w-full h-full object-cover -z-10 opacity-50"
->
-  <source src="/home/overlay.webm" type="video/webm" />
-  <source src="/home/overlay.mp4" type="video/mp4" />
-</video>
-<div class="fixed inset-0 bg-black/40 -z-10"></div>
+{#if isHome}
+  <!-- Background video (home only) -->
+  <video
+    autoplay
+    loop
+    muted
+    playsinline
+    poster="/home/hero-poster.webp"
+    class="fixed inset-0 w-full h-full object-cover -z-10"
+  >
+    <source src="/home/hero.webm" type="video/webm" />
+    <source src="/home/hero.mp4" type="video/mp4" />
+  </video>
+  <!-- Overlay video: different loop length than hero.webm (3.295s) so the blend never repeats -->
+  <video
+    autoplay
+    loop
+    muted
+    playsinline
+    class="fixed inset-0 w-full h-full object-cover -z-10 opacity-50"
+  >
+    <source src="/home/overlay.webm" type="video/webm" />
+    <source src="/home/overlay.mp4" type="video/mp4" />
+  </video>
+  <div class="fixed inset-0 bg-black/40 -z-10"></div>
+{/if}
 
 <nav class="sticky top-0 z-50 bg-surface-raised border-b border-line/10 backdrop-blur-sm transition-colors duration-200" class:hidden={$isFullscreen || hideChrome}>
   <div class="shell">
@@ -198,7 +204,7 @@
   {/if}
 </nav>
 
-<main class="min-h-screen transition-colors duration-200 {videoForward ? '' : 'bg-surface'}">
+<main class="min-h-screen transition-colors duration-200 {mainBg}">
   {@render children?.()}
 </main>
 
