@@ -37,32 +37,38 @@
     let mdLoaded: boolean[] = $state(untrack(() => Array(images.length).fill(false) as boolean[]));
     let rotation = $state(0);
 
-    // Double-click (or the toolbar button) zooms toward the click point, then
-    // drag to pan — desktop only. On touch devices we leave the browser's own
-    // pinch / double-tap zoom to the user instead. Resets automatically on
-    // navigation so a new slide always starts at 1×.
-    let canDblZoom = $state(false);
+    // Zoom is the viewer's own on every device: click (mouse) or double-tap
+    // (touch) toggles it at that point, a pinch or Ctrl+wheel sets it freely,
+    // and dragging pans. Leaving it to the browser's page zoom on phones
+    // enlarged the controls too and left no obvious way back out. Resets on
+    // navigation, so a new slide always starts at 1×.
+    //
     // Only fetch the lg (1920w) variant on viewports large enough to benefit,
     // or once the current slide is zoomed in — small screens get the md
     // variant only, so every slide isn't downloaded twice.
     let largeViewport = $state(false);
-    const ZOOM_LEVEL = 2;
+    const ZOOM_LEVEL = 2.5;
+    const MAX_ZOOM = 4;
     let zoom = $state(1);
     // Panning is expressed as a plain pixel translate against a fixed, centred
     // transform-origin (rather than moving the origin around), so the drag
     // maths and the clamp below stay in one coordinate space.
     let pan = $state({ x: 0, y: 0 });
-    let panning = $state(false);
-    // Half the overhang of the scaled box, i.e. how far the image can travel
-    // before its edge would pull inside the frame. Set whenever we zoom in.
-    let panLimit = { x: 0, y: 0 };
-    // The per-slide zoom layers, so the toolbar button can measure the current
-    // one the same way a click does.
+    // True while a drag, pinch or wheel drives the zoom directly: no easing.
+    let gesturing = $state(false);
+    // The page itself is zoomed (accessibility zoom, or a pinch on the grid
+    // before opening). Hand touches back to the browser so it can be undone.
+    let pageZoomed = $state(false);
+    // The per-slide zoom layers, measured by the zoom maths below.
     let zoomLayers: HTMLElement[] = [];
     let zoomStyle = $derived(
         `transform: translate(${pan.x}px, ${pan.y}px) scale(${zoom}); transform-origin: 50% 50%;` +
-            (panning ? ' transition: none;' : '') +
-            ` cursor: ${canDblZoom ? (zoom === 1 ? 'zoom-in' : panning ? 'grabbing' : 'grab') : 'default'};`
+            (gesturing ? ' transition: none;' : '')
+    );
+    // At 1× one finger still scrolls the feed natively; zoomed, it pans.
+    let frameStyle = $derived(
+        `touch-action: ${pageZoomed ? 'auto' : zoom > 1 ? 'none' : vertical ? 'pan-y' : 'pan-x'};` +
+            ` cursor: ${zoom === 1 ? 'zoom-in' : gesturing ? 'grabbing' : 'zoom-out'};`
     );
 
     let currentImage = $derived(images[currentIndex]);
@@ -204,64 +210,145 @@
         pan = { x: 0, y: 0 };
     }
 
-    function clampPan(x: number, y: number) {
-        return {
-            x: Math.max(-panLimit.x, Math.min(panLimit.x, x)),
-            y: Math.max(-panLimit.y, Math.min(panLimit.y, y))
-        };
-    }
-
-    // Zoom in on the current slide, keeping the point under the cursor put.
-    // With a centred origin a point `d` px from the centre lands at `d * zoom`,
-    // so translating by `d * (1 - zoom)` puts it back where it was. Called with
-    // no coordinates (the toolbar button) it just zooms on the centre.
-    function zoomIn(clientX?: number, clientY?: number) {
+    // How far the artwork can travel before its edge would pull inside the
+    // frame. Measured from the drawing as displayed (object-contain leaves
+    // margins in its box, and a quarter turn swaps its sides).
+    function clampPan(x: number, y: number, z: number) {
         const el = zoomLayers[currentIndex];
-        if (!el) return;
-        const rect = el.getBoundingClientRect(); // zoom is 1 here, so unscaled
-        panLimit = {
-            x: (rect.width * (ZOOM_LEVEL - 1)) / 2,
-            y: (rect.height * (ZOOM_LEVEL - 1)) / 2
+        const frame = el?.parentElement;
+        const img = el?.querySelector('img');
+        if (!el || !frame || !img) return { x: 0, y: 0 };
+        const natW = img.naturalWidth || el.offsetWidth;
+        const natH = img.naturalHeight || el.offsetHeight;
+        const fit = Math.min(el.offsetWidth / natW, el.offsetHeight / natH);
+        let w = natW * fit;
+        let h = natH * fit;
+        if (Math.abs(rotation / 90) % 2 === 1) [w, h] = [h, w];
+        const maxX = Math.max(0, (w * z - frame.clientWidth) / 2);
+        const maxY = Math.max(0, (h * z - frame.clientHeight) / 2);
+        return {
+            x: Math.max(-maxX, Math.min(maxX, x)),
+            y: Math.max(-maxY, Math.min(maxY, y))
         };
-        const dx = clientX === undefined ? 0 : clientX - (rect.left + rect.width / 2);
-        const dy = clientY === undefined ? 0 : clientY - (rect.top + rect.height / 2);
-        zoom = ZOOM_LEVEL;
-        pan = clampPan(dx * (1 - ZOOM_LEVEL), dy * (1 - ZOOM_LEVEL));
     }
 
-    function toggleZoom(e: MouseEvent) {
-        if (!canDblZoom) return; // touch devices use native pinch zoom
-        if (zoom !== 1) { resetZoom(); return; }
-        zoomIn(e.clientX, e.clientY);
+    // A viewport point relative to the centre of the unzoomed artwork. Uses
+    // layout offsets, which ignore the transform and any running transition.
+    function fromCentre(clientX: number, clientY: number) {
+        const el = zoomLayers[currentIndex];
+        const frame = el?.parentElement?.getBoundingClientRect();
+        if (!el || !frame) return { x: 0, y: 0 };
+        return {
+            x: clientX - (frame.left + el.offsetLeft + el.offsetWidth / 2),
+            y: clientY - (frame.top + el.offsetTop + el.offsetHeight / 2)
+        };
     }
 
-    function toggleZoomButton() {
-        if (zoom !== 1) resetZoom();
-        else zoomIn();
+    // Set the zoom, keeping whatever is at `at` (relative to the centre) put.
+    function zoomTo(next: number, at = { x: 0, y: 0 }) {
+        const z = Math.max(1, Math.min(MAX_ZOOM, next));
+        const k = z / zoom;
+        pan = clampPan(at.x - (at.x - pan.x) * k, at.y - (at.y - pan.y) * k, z);
+        zoom = z;
     }
 
-    // Drag to pan while zoomed. Only ever engages at zoom > 1, which touch
-    // devices never reach, so this can't fight the native swipe/scroll.
-    let panStart = { x: 0, y: 0, panX: 0, panY: 0 };
-
-    function startPan(e: PointerEvent) {
-        if (zoom === 1 || !(e.currentTarget instanceof HTMLElement)) return;
-        panning = true;
-        panStart = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
-        e.currentTarget.setPointerCapture(e.pointerId);
-        e.preventDefault();
+    function toggleZoom(at?: { x: number; y: number }) {
+        if (zoom > 1) resetZoom();
+        else zoomTo(ZOOM_LEVEL, at);
     }
 
-    function movePan(e: PointerEvent) {
-        if (!panning) return;
-        pan = clampPan(panStart.panX + (e.clientX - panStart.x), panStart.panY + (e.clientY - panStart.y));
+    // Pointers currently down on the artwork: one drags or taps, two pinch.
+    const TAP_SLOP = 8; // px a finger may wander and still be a tap
+    const DOUBLE_TAP_MS = 300;
+    const pointers = new Map<number, { x: number; y: number }>();
+    let moved = false; // this gesture is a drag or pinch, not a tap
+    let downAt = { x: 0, y: 0 };
+    let dragFrom = { x: 0, y: 0, panX: 0, panY: 0 };
+    let pinchFrom = { distance: 1, zoom: 1, x: 0, y: 0 };
+    let lastTap = { time: 0, x: 0, y: 0 };
+
+    function startDrag(p: { x: number; y: number }) {
+        dragFrom = { x: p.x, y: p.y, panX: pan.x, panY: pan.y };
     }
 
-    function endPan(e: PointerEvent) {
-        if (!panning) return;
-        panning = false;
-        if (e.currentTarget instanceof HTMLElement) e.currentTarget.releasePointerCapture(e.pointerId);
+    function pinchState() {
+        const [a, b] = [...pointers.values()];
+        return {
+            distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+            mid: fromCentre((a.x + b.x) / 2, (a.y + b.y) / 2)
+        };
     }
+
+    function onPointerDown(e: PointerEvent) {
+        if (pageZoomed || e.button !== 0 || pointers.size >= 2) return;
+        const p = { x: e.clientX, y: e.clientY };
+        pointers.set(e.pointerId, p);
+        if (e.currentTarget instanceof HTMLElement) e.currentTarget.setPointerCapture(e.pointerId);
+        if (pointers.size === 1) {
+            moved = false;
+            downAt = p;
+            startDrag(p);
+        } else {
+            moved = true;
+            gesturing = true;
+            const { distance, mid } = pinchState();
+            // The artwork point under the fingers, so it follows them.
+            pinchFrom = { distance, zoom, x: (mid.x - pan.x) / zoom, y: (mid.y - pan.y) / zoom };
+        }
+    }
+
+    function onPointerMove(e: PointerEvent) {
+        if (!pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointers.size === 2) {
+            const { distance, mid } = pinchState();
+            const z = Math.max(1, Math.min(MAX_ZOOM, (pinchFrom.zoom * distance) / pinchFrom.distance));
+            pan = clampPan(mid.x - pinchFrom.x * z, mid.y - pinchFrom.y * z, z);
+            zoom = z;
+            return;
+        }
+        if (!moved && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > TAP_SLOP) moved = true;
+        if (moved && zoom > 1) {
+            gesturing = true;
+            pan = clampPan(dragFrom.panX + e.clientX - dragFrom.x, dragFrom.panY + e.clientY - dragFrom.y, zoom);
+        }
+    }
+
+    function onPointerUp(e: PointerEvent) {
+        if (!pointers.delete(e.pointerId)) return;
+        const [rest] = pointers.values();
+        if (rest) {
+            startDrag(rest); // one finger left of a pinch: carry on panning
+            return;
+        }
+        gesturing = false;
+        if (zoom < 1.05) resetZoom();
+        // pointercancel: the browser took the touch over to scroll the feed.
+        if (moved || e.type === 'pointercancel') { lastTap.time = 0; return; }
+
+        const now = performance.now();
+        const repeat = now - lastTap.time < DOUBLE_TAP_MS && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40;
+        lastTap = { time: repeat ? 0 : now, x: e.clientX, y: e.clientY };
+        // A mouse toggles on the first click and ignores the second, so a
+        // habitual double-click works too. Touch needs both taps: a single
+        // one is too easy to do by accident while swiping.
+        if (repeat === (e.pointerType === 'touch')) toggleZoom(fromCentre(e.clientX, e.clientY));
+    }
+
+    // Stops the browser turning a two-finger or zoomed drag into a scroll,
+    // which would cancel our pointers mid-gesture.
+    function handleTouchMove(e: TouchEvent) {
+        if (!pageZoomed && e.cancelable && (e.touches.length > 1 || zoom > 1)) e.preventDefault();
+    }
+
+    $effect(() => {
+        const vv = window.visualViewport;
+        if (!vv) return;
+        const update = () => (pageZoomed = vv.scale > 1.01);
+        update();
+        vv.addEventListener('resize', update);
+        return () => vv.removeEventListener('resize', update);
+    });
 
     function handleKeydown(e: KeyboardEvent) {
         // Typing in a field (the free file's email, say) is never a shortcut:
@@ -275,19 +362,35 @@
         else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') scrollToIndex(Math.min(currentIndex + 1, images.length - 1));
         else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') scrollToIndex(Math.max(currentIndex - 1, 0));
         else if (e.key === 'r' || e.key === 'R') rotateBy(e.shiftKey ? -90 : 90);
-        else if (e.key === 'z' || e.key === 'Z') toggleZoomButton();
+        else if (e.key === 'z' || e.key === 'Z') toggleZoom();
     }
 
-    // Two jobs. While zoomed in, swallow the wheel entirely: otherwise the
-    // faintest trackpad nudge scrolls the feed (or steps to the next slide) out
-    // from under the zoom, which on a desktop reads as the zoom not working at
-    // all. Otherwise, in the horizontal lightbox a vertical wheel would do
+    // Three jobs. Ctrl+wheel, which is also what a trackpad pinch sends, zooms
+    // at the cursor (and must not reach the browser's page zoom). While zoomed
+    // in, a plain wheel pans the artwork instead of scrolling the feed out from
+    // under it. Otherwise, in the horizontal lightbox a vertical wheel would do
     // nothing, so translate any wheel gesture into one step of horizontal
     // navigation, with a short lock so a single flick advances exactly one
     // image. (The vertical feed uses native scrolling at 1×.)
+    let wheelIdle: ReturnType<typeof setTimeout> | undefined;
     let wheelLock = false;
     function handleWheel(e: WheelEvent) {
-        if (zoom > 1) { e.preventDefault(); return; }
+        if (e.ctrlKey || zoom > 1) {
+            e.preventDefault();
+            gesturing = true;
+            clearTimeout(wheelIdle);
+            wheelIdle = setTimeout(() => { gesturing = pointers.size > 0; if (zoom < 1.05) resetZoom(); }, 150);
+            // Some browsers report wheel steps in lines rather than pixels.
+            const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+            if (e.ctrlKey) {
+                // Capped so one mouse notch is a step, not a jump to the limit.
+                const delta = Math.max(-40, Math.min(40, e.deltaY * unit));
+                zoomTo(zoom * Math.exp(-delta * 0.01), fromCentre(e.clientX, e.clientY));
+            } else {
+                pan = clampPan(pan.x - e.deltaX * unit, pan.y - e.deltaY * unit, zoom);
+            }
+            return;
+        }
         if (vertical) return;
         const delta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
         if (Math.abs(delta) < 10) return;
@@ -301,14 +404,12 @@
 
     $effect(() => {
         if (!container) return;
-        // A fine, hovering pointer (mouse/trackpad) gets click-to-zoom; touch
-        // devices fall back to the browser's native pinch zoom.
-        canDblZoom = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
         largeViewport = window.matchMedia('(min-width: 1024px)').matches;
         untrack(() => scrollToIndex(startIndex, 'instant'));
         // Wired up in both modes: even the vertical feed needs it to hold the
         // scroll still while zoomed.
         container.addEventListener('wheel', handleWheel, { passive: false });
+        container.addEventListener('touchmove', handleTouchMove, { passive: false });
 
         const slides = container.querySelectorAll<HTMLElement>('[data-index]');
         const observer = new IntersectionObserver(
@@ -330,6 +431,8 @@
         return () => {
             observer.disconnect();
             container?.removeEventListener('wheel', handleWheel);
+            container?.removeEventListener('touchmove', handleTouchMove);
+            clearTimeout(wheelIdle);
         };
     });
 
@@ -402,17 +505,20 @@
                 </div>
             {/if}
 
-            <!-- Image: centred in the frame, rotatable, double-tap to zoom -->
-            <div class="absolute left-0 top-0 right-[var(--rail-w)] bottom-[var(--bar-h)] flex items-center justify-center overflow-hidden pt-14 pb-3 lg:py-6">
+            <!-- Image: centred in the frame, rotatable. The whole frame takes
+                 the zoom gestures, so a pinch can start beside the artwork. -->
+            <div
+                class="absolute left-0 top-0 right-[var(--rail-w)] bottom-[var(--bar-h)] flex items-center justify-center overflow-hidden pt-14 pb-3 lg:py-6"
+                style={frameStyle}
+                role="presentation"
+                onpointerdown={onPointerDown}
+                onpointermove={onPointerMove}
+                onpointerup={onPointerUp}
+                onpointercancel={onPointerUp}
+            >
                 <!-- Zoom layer: scales toward the tap point, then drags to pan -->
                 <div
                     bind:this={zoomLayers[i]}
-                    ondblclick={toggleZoom}
-                    onpointerdown={startPan}
-                    onpointermove={movePan}
-                    onpointerup={endPan}
-                    onpointercancel={endPan}
-                    role="presentation"
                     class="transition-transform duration-300 ease-out"
                     style={i === currentIndex ? zoomStyle : ''}
                 >
@@ -499,24 +605,22 @@
             </svg>
         </button>
 
-        <!-- Zoom toggle — desktop only (touch uses native pinch). Double-clicking the
-             artwork does the same thing, but nothing on screen said so. -->
-        {#if canDblZoom}
-            <button
-                onclick={toggleZoomButton}
-                class="flex-none border border-white/20 p-2.5 text-white backdrop-blur-sm transition hover:border-white/50 active:scale-95"
-                aria-label={zoom === 1 ? 'Zoom in' : 'Zoom out'}
-                title={zoom === 1 ? 'Zoom in (Z) — double-click the artwork, then drag to pan' : 'Zoom out (Z)'}
-            >
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-5 w-5">
-                    {#if zoom === 1}
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM10.5 7.5v6m3-3h-6" />
-                    {:else}
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-6" />
-                    {/if}
-                </svg>
-            </button>
-        {/if}
+        <!-- Zoom toggle: shows that zooming exists, and does it without a
+             gesture or a mouse. -->
+        <button
+            onclick={() => toggleZoom()}
+            class="flex-none border border-white/20 p-2.5 text-white backdrop-blur-sm transition hover:border-white/50 active:scale-95"
+            aria-label={zoom === 1 ? 'Zoom in' : 'Zoom out'}
+            title={zoom === 1 ? 'Zoom in (Z) — or click / double-tap the artwork, then drag to pan' : 'Zoom out (Z)'}
+        >
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-5 w-5">
+                {#if zoom === 1}
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM10.5 7.5v6m3-3h-6" />
+                {:else}
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM13.5 10.5h-6" />
+                {/if}
+            </svg>
+        </button>
     </div>
 
     <!-- Title only. Material and size are the same for every drawing on the
