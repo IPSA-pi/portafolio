@@ -51,6 +51,24 @@
         };
     }
 
+    // Storage takes over half a second to answer, so fetch a slug's image when
+    // its name scrolls into view, not on hover. Holding the Image keeps it in
+    // memory: the thumbnail and the fullscreen view both reuse it.
+    const preloaded = new Map<string, HTMLImageElement>();
+
+    function preload(node: HTMLElement, src: string) {
+        const observer = new IntersectionObserver((entries) => {
+            if (!entries.some((e) => e.isIntersecting)) return;
+            observer.disconnect();
+            if (preloaded.has(src)) return;
+            const img = new Image();
+            img.src = src;
+            preloaded.set(src, img);
+        });
+        observer.observe(node);
+        return { destroy: () => observer.disconnect() };
+    }
+
     // Fullscreen view, one native modal dialog shared by every slug.
     let viewer = $state<HTMLDialogElement>();
     let viewing = $state<string | null>(null);
@@ -106,6 +124,7 @@
     {#if data.previews[slug]}
         <button
             type="button"
+            use:preload={data.previews[slug]}
             onclick={() => openViewer(slug)}
             onpointerenter={(e) => { if (e.pointerType === 'mouse') showTip(slug, e.currentTarget); }}
             onpointerleave={() => (tip = null)}
@@ -326,7 +345,7 @@
         style="left: {tip.left}px; top: {tip.top}px"
     >
         {#key tip.slug}
-            <img src={data.previews[tip.slug]?.sm} alt="" class="h-full w-full object-contain" />
+            <img src={data.previews[tip.slug]} alt="" class="h-full w-full object-contain" />
         {/key}
     </div>
 {/if}
@@ -340,7 +359,6 @@
     class="m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-black p-0 text-white"
 >
     {#if viewing && data.previews[viewing]}
-        {@const image = data.previews[viewing]}
         <button
             type="button"
             onclick={() => viewer?.close()}
@@ -354,9 +372,7 @@
                 </svg>
             </span>
             <img
-                src={image.lg}
-                srcset="{image.md} 1024w, {image.lg} 1920w"
-                sizes="100vw"
+                src={data.previews[viewing]}
                 alt={viewing}
                 class="min-h-0 w-full flex-1 object-contain"
             />

@@ -54,9 +54,6 @@ export type RecentOrder = {
     emailNotSent: boolean;
 };
 
-// The public gallery variants of a drawing named on this page.
-export type DrawingPreview = { sm: string; md: string; lg: string };
-
 export type FreeClaim = {
     id: string;
     createdAt: string;
@@ -174,20 +171,17 @@ export const load: PageServerLoad = async () => {
                 slug: o.drawing_slug,
             }));
 
-        // Preview images, only for the slugs listed above. A slug whose drawing
+        // Preview images, only for the slugs listed above: the smallest gallery
+        // variant, enough to recognise what was sold. A slug whose drawing
         // row is gone has no entry, and the page shows it as plain text.
         const shownSlugs = new Set([
             ...recentOrders.flatMap((o) => o.slugs),
             ...freeClaims.map((c) => c.slug),
         ]);
-        const previews: Record<string, DrawingPreview> = {};
+        const previews: Record<string, string> = {};
         for (const d of drawings) {
             if (!d.storage_url || !shownSlugs.has(d.slug)) continue;
-            previews[d.slug] = {
-                sm: variantUrl(d.storage_url, 'sm'),
-                md: variantUrl(d.storage_url, 'md'),
-                lg: variantUrl(d.storage_url, 'lg'),
-            };
+            previews[d.slug] = variantUrl(d.storage_url, 'sm');
         }
 
         // ── Inventory, per notebook ──────────────────────────────────────
@@ -273,7 +267,7 @@ export const load: PageServerLoad = async () => {
             totals: { total: 0, sold: 0, forSale: 0, reserved: 0, unlisted: 0 },
             recentOrders: [] as RecentOrder[],
             freeClaims: [] as FreeClaim[],
-            previews: {} as Record<string, DrawingPreview>,
+            previews: {} as Record<string, string>,
             inventory: [] as NotebookRow[],
             csv: '',
             ok: false,
