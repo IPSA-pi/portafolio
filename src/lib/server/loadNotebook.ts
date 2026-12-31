@@ -7,7 +7,7 @@ import { displayOrder } from '$lib/utils/shuffle';
 import { chronologyKey } from '$lib/utils/chronology';
 import type { ArtworkImage } from '$lib/utils/artwork';
 
-function variantUrl(storageUrl: string, variant: 'sm' | 'md' | 'lg'): string {
+export function variantUrl(storageUrl: string, variant: 'sm' | 'md' | 'lg'): string {
     return storageUrl.replace(/\.webp$/, `-${variant}.webp`);
 }
 
