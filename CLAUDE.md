@@ -487,6 +487,7 @@ npm run upload            # upload drawing assets
 npm run upload-masters    # finish + upload PNG masters to the PRIVATE R2 bucket
 npm run set-price         # create Stripe product/price + update Supabase
 npm run set-digital-price # same for the paid digital file (digital_* columns)
+npm run check-notebook    # READ-ONLY: disk vs drawings rows vs Storage (and the page, with --site)
 npm run scrape            # scrape new music from sources
 npm run enrich            # Tidal enrichment
 npm run enrich:spotify    # Spotify enrichment
@@ -494,11 +495,20 @@ npm run enrich:apple      # Apple Music enrichment (no credentials needed)
 npm run enrich:all        # Tidal + Spotify + Apple in sequence
 ```
 
+New memo-pad scans go through the **`/add-scans <folder>`** skill
+(`.claude/skills/add-scans/SKILL.md`): crop → dev → the owner's yes → prod →
+commit. It makes a new notebook or adds drawings to one, and it is the only
+place the whole order and its gates are written down. Running the skill is not
+a request for prod: the `:prod` steps wait for the owner's yes in that session.
+Scans are named `<notebook>_<a>-<b>.png` for the drawing numbers they hold;
+`crop-scans.js` numbers the sheets from that. `scripts/make-og.js <slug>` makes
+`static/og/<notebook>.jpg`.
+
 Safety rules:
 
 - All of the above hit the **dev** DB. The `:prod` variants (`seed:prod`,
   `upload:prod`, `upload-masters:prod`, `set-price:prod`,
-  `set-digital-price:prod`, `scrape:prod`, `enrich:all:prod`) are the only local path to production — never run one
+  `set-digital-price:prod`, `check-notebook:prod`, `scrape:prod`, `enrich:all:prod`) are the only local path to production — never run one
   unprompted.
 - `delete-drawing.js` is destructive and deliberately has no wrapper, no
   dry-run, and no `:prod` variant; a prod deletion is a manual, careful,

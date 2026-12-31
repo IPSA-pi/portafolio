@@ -18,12 +18,24 @@
  * Usage:
  *   node scripts/crop-scans.js <manifest.json> [scan.png ...] [--detect]
  *                              [--preview <out.jpg>] [--write] [--force]
+ *                              [--only <numbers>] [--jobs <n>]
  *
  *   --detect    propose cx, cy, angle (and turn, for new sheets) for the scans
- *               named on the command line and those already in the manifest.
- *               Hand-set n, turn and skip survive. Never writes a PNG.
- *   --preview   contact sheet of every crop; the frame is the canvas border.
+ *               named on the command line; with none named, for every scan
+ *               already in the manifest. Hand-set n, turn and skip survive.
+ *               Never writes a PNG.
+ *   --preview   contact sheet of the crops; the frame is the canvas border.
  *   --write     write <outDir>/<notebook>_<NN>.png (--force to overwrite).
+ *   --only      limit --preview and --write to these drawing numbers
+ *               ("32-35", "15", "1-4,15"): adding to a notebook, or redoing one.
+ *   --jobs      scans handled at once by --detect and --write (default 4).
+ *               Each one holds a whole scan in memory.
+ *
+ * Numbers come from the scan's file name when it ends in _<a>-<b> or _<a>
+ * (261130_13-16.png holds drawings 13 to 16), in reading order: top left, top
+ * right, bottom left, bottom right. A count that differs from the name is
+ * reported and the run exits 2: the numbers are then a guess to be checked.
+ * Other names get the lowest unused numbers.
  *
  * Detection is a proposal: look at the preview before writing.
  * Sheet size is 3 x 5 in at the scan's own DPI. No env file, no database.
@@ -31,22 +43,28 @@
 
 import sharp from 'sharp';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SELF = fileURLToPath(import.meta.url);
+const ROOT = path.resolve(path.dirname(SELF), '..');
 
 const SHEET_IN = { width: 3, height: 5 };
 const CANVAS_IN = { width: 3.2, height: 5.2 }; // default canvas of a new manifest
 const DETECT_DPI = 150; // detection runs on a copy this fine
 const PREVIEW_WIDTH = 480;
 
-const USAGE = `Usage: node scripts/crop-scans.js <manifest.json> [scan.png ...] [--detect] [--preview <out.jpg>] [--write] [--force]
+const USAGE = `Usage: node scripts/crop-scans.js <manifest.json> [scan.png ...] [--detect] [--preview <out.jpg>] [--write] [--force] [--only <numbers>] [--jobs <n>]
 
   --detect          find the sheets and write the proposal into the manifest
-  --preview <jpg>   contact sheet of every crop
+                    (the scans named, or every scan in the manifest if none)
+  --preview <jpg>   contact sheet of the crops
   --write           write the PNGs to the manifest's outDir
-  --force           let --write overwrite existing files`;
+  --force           let --write overwrite existing files
+  --only <numbers>  limit --preview and --write to these drawings: 32-35 or 1-4,15
+  --jobs <n>        scans handled at once by --detect and --write (default 4)`;
 
 function fail(message) {
     console.error(message);
@@ -55,21 +73,50 @@ function fail(message) {
 
 // ---------------------------------------------------------------- arguments
 
+/** "32-35" or "1-4,15" as a set of drawing numbers; null if it is not that. */
+function parseNumbers(text) {
+    const numbers = new Set();
+    for (const part of String(text ?? '').split(',')) {
+        const m = part.trim().match(/^(\d+)(?:-(\d+))?$/);
+        if (!m) return null;
+        const from = Number(m[1]);
+        const to = Number(m[2] ?? m[1]);
+        if (from < 1 || to < from) return null;
+        for (let n = from; n <= to; n++) numbers.add(n);
+    }
+    return numbers.size ? numbers : null;
+}
+
 function parseArgs(argv) {
-    const opts = { manifest: null, scans: [], detect: false, preview: null, write: false, force: false };
+    const opts = {
+        manifest: null, scans: [], detect: false, preview: null, write: false, force: false,
+        only: null, onlyText: null, jobs: Math.min(4, os.cpus().length),
+        childDetect: null, childWrite: null
+    };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--detect') opts.detect = true;
         else if (a === '--write') opts.write = true;
         else if (a === '--force') opts.force = true;
-        else if (a === '--preview') {
+        // Internal: one scan per child process, started by --detect and --write.
+        else if (a === '--child-detect') opts.childDetect = argv[++i];
+        else if (a === '--child-write') opts.childWrite = argv[++i];
+        else if (a === '--only') {
+            opts.onlyText = argv[++i];
+            opts.only = parseNumbers(opts.onlyText);
+            if (!opts.only) fail(`--only needs drawing numbers such as 32-35 or 1-4,15.\n\n${USAGE}`);
+        } else if (a === '--jobs') {
+            opts.jobs = Number(argv[++i]);
+            if (!Number.isInteger(opts.jobs) || opts.jobs < 1) fail(`--jobs needs a whole number of 1 or more.\n\n${USAGE}`);
+        } else if (a === '--preview') {
             opts.preview = argv[++i];
             if (!opts.preview || opts.preview.startsWith('--')) fail(`--preview needs an output path.\n\n${USAGE}`);
         } else if (a.startsWith('--')) fail(`Unknown flag: ${a}\n\n${USAGE}`);
         else if (!opts.manifest) opts.manifest = a;
         else opts.scans.push(a);
     }
-    if (!opts.manifest || !(opts.detect || opts.preview || opts.write)) fail(USAGE);
+    if (opts.childDetect) return opts;
+    if (!opts.manifest || !(opts.detect || opts.preview || opts.write || opts.childWrite)) fail(USAGE);
     // Detection is a proposal: it must be looked at before anything is written.
     if (opts.detect && opts.write) {
         fail(`--detect and --write cannot be combined: detect, check the preview, then write.\n\n${USAGE}`);
@@ -581,6 +628,7 @@ async function detectSheets(img) {
         if (row && s.cy - row[0].cy < DETECT_DPI * 2.5) row.push(s);
         else rows.push([s]);
     }
+    // Reading order is also the order the owner lays sheets on the scanner.
     return rows
         .flatMap((row) => row.sort((a, b) => a.cx - b.cx))
         .map((s) => ({
@@ -592,27 +640,75 @@ async function detectSheets(img) {
         }));
 }
 
-/** Merge a fresh detection into the manifest, keeping what a human set. */
-function mergeSheets(manifest, scan, found, dpi) {
+/** Drawing numbers a scan's file name promises: 261130_13-16.png -> [13, 14, 15, 16]. */
+function numbersInName(scan) {
+    const m = path.basename(scan).match(/_(\d+)(?:-(\d+))?\.[^.]+$/);
+    if (!m) return null;
+    const from = Number(m[1]);
+    const to = Number(m[2] ?? m[1]);
+    if (from < 1 || to < from || to - from > 11) return null;
+    return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+}
+
+/**
+ * Merge a fresh detection into the manifest, keeping what a human set.
+ * `found` is in reading order. Returns false when the scan's file name promises
+ * a different number of sheets than the manifest now holds for it.
+ */
+function mergeSheets(manifest, scan, found, img) {
+    const { dpi } = img;
     const old = manifest.sheets.filter((s) => s.scan === scan);
     const claimed = new Set();
     const used = new Set(manifest.sheets.map((s) => s.n));
-    const fresh = [];
+    const names = numbersInName(scan);
 
-    for (const { sure, ...f } of found) {
+    if (names) {
+        const taken = manifest.sheets.filter((s) => s.scan !== scan && !s.skip && names.includes(s.n));
+        if (taken.length) {
+            fail(
+                `${scan} is named for ${names.length > 1 ? `drawings ${names[0]}-${names[names.length - 1]}` : `drawing ${names[0]}`}, but ` +
+                    taken.map((s) => `${s.n} is already on ${s.scan}`).join(', ') +
+                    '. Rename the scan or fix the manifest. Nothing was saved.'
+            );
+        }
+    }
+
+    const matches = found.map(({ sure, ...f }) => {
         const match = old.find((s) => !claimed.has(s) && Math.hypot(s.cx - f.cx, s.cy - f.cy) < dpi * 1.5);
+        if (match) claimed.add(match);
+        return { f, sure, match };
+    });
+    const fresh = matches.filter((m) => !m.match);
+
+    // Numbers for the new sheets. With four to a scan and one missed, the
+    // quarter a sheet lies in still says which of the four it is.
+    const quarter = (f) => (f.cy > img.height / 2 ? 2 : 0) + (f.cx > img.width / 2 ? 1 : 0);
+    const byQuarter =
+        names?.length === 4 &&
+        !old.length &&
+        fresh.length < 4 &&
+        new Set(fresh.map((m) => quarter(m.f))).size === fresh.length;
+    const open = names?.filter((n) => !old.some((s) => s.n === n)) ?? [];
+    const lowestUnused = () => {
+        let n = 1;
+        while (used.has(n) || names?.includes(n)) n++;
+        return n;
+    };
+    fresh.forEach((m, i) => {
+        m.n = byQuarter ? names[quarter(m.f)] : (open[i] ?? lowestUnused());
+        used.add(m.n);
+    });
+
+    const added = [];
+    for (const { f, sure, match, n } of matches) {
         let entry;
         if (match) {
-            claimed.add(match);
             // A kept turn keeps the angle meaningful: angle is relative to any quarter-turn.
             Object.assign(match, { cx: f.cx, cy: f.cy, angle: f.angle });
             entry = match;
         } else {
-            let n = 1;
-            while (used.has(n)) n++;
-            used.add(n);
             entry = { n, scan, cx: f.cx, cy: f.cy, angle: f.angle, ...(f.turn ? { turn: f.turn } : {}) };
-            fresh.push(entry);
+            added.push(entry);
         }
         console.log(
             `  ${String(entry.n).padStart(2, '0')}  ${scan}  cx ${f.cx}  cy ${f.cy}  angle ${f.angle}` +
@@ -623,7 +719,20 @@ function mergeSheets(manifest, scan, found, dpi) {
     for (const s of old) {
         if (!claimed.has(s)) console.warn(`  ${s.n}: not found this time, entry left as it was`);
     }
-    manifest.sheets.push(...fresh);
+    manifest.sheets.push(...added);
+
+    if (!names) return true;
+    const held = manifest.sheets.filter((s) => s.scan === scan && !s.skip);
+    if (held.length === names.length && names.every((n) => held.some((s) => s.n === n))) return true;
+    const missing = names.filter((n) => !held.some((s) => s.n === n));
+    const extra = held.filter((s) => !names.includes(s.n)).map((s) => s.n);
+    console.warn(
+        `  COUNT MISMATCH: the file name says ${names.length} sheet(s), ${held.length} found.` +
+            (missing.length ? ` No sheet for ${missing.join(', ')}.` : '') +
+            (extra.length ? ` Not in the name: ${extra.join(', ')}.` : '') +
+            (byQuarter ? ' Numbered by position on the scan.' : ' Check every number on this scan.')
+    );
+    return false;
 }
 
 // ---------------------------------------------------------------- manifest
@@ -677,10 +786,16 @@ function saveManifest(file, manifest) {
     fs.writeFileSync(file, head.replace('"sheets": []', () => `"sheets": [\n${sheets.join(',\n')}\n  ]`) + '\n');
 }
 
-/** Run `fn` once per scan named in the manifest, decoding each scan once. */
-async function eachScan(manifest, fn) {
-    const names = [...new Set(manifest.sheets.map((s) => s.scan))].sort(naturally);
-    for (const name of names) {
+/** Scans holding at least one sheet that `wanted` accepts, in natural order. */
+const scansOf = (manifest, wanted) =>
+    [...new Set(manifest.sheets.filter(wanted).map((s) => s.scan))].sort(naturally);
+
+/**
+ * Run `fn` once per scan that holds a wanted sheet, decoding each scan once.
+ * `fn` gets every sheet of the scan: the neighbours matter even when unwanted.
+ */
+async function eachScan(manifest, wanted, fn) {
+    for (const name of scansOf(manifest, wanted)) {
         const img = await loadScan(path.resolve(manifest.scanDir, name));
         const sheets = manifest.sheets.filter((s) => s.scan === name).sort((a, b) => a.n - b.n);
         await fn(img, sheets);
@@ -689,23 +804,24 @@ async function eachScan(manifest, fn) {
 
 // ---------------------------------------------------------------- outputs
 
-async function writePreview(manifest, out) {
+async function writePreview(manifest, out, wanted) {
     const { canvas } = manifest;
     const scale = PREVIEW_WIDTH / canvas.width;
     const tileW = PREVIEW_WIDTH;
     const tileH = Math.round(canvas.height * scale);
     const tiles = [];
 
-    await eachScan(manifest, async (img, sheets) => {
+    await eachScan(manifest, wanted, async (img, sheets) => {
         const small = await resizeScan(img, img.width * scale);
         const lid = lidColour(small, sheets, img.dpi);
-        for (const sheet of sheets) {
+        for (const sheet of sheets.filter(wanted)) {
             const crop = await cropSheet(small, sheet, sheets, canvas, lid, scale);
             let tile = fromRaw(crop).resize(tileW, tileH, { fit: 'fill' });
             if (sheet.skip) tile = tile.linear(0.35, 90);
             tiles.push({ n: sheet.n, skip: sheet.skip, input: await tile.png().toBuffer() });
         }
     });
+    if (!tiles.length) fail('Nothing to preview: no sheet has those numbers.');
     tiles.sort((a, b) => a.n - b.n);
 
     const columns = Math.min(4, tiles.length);
@@ -742,37 +858,97 @@ async function writePreview(manifest, out) {
     console.log(`Preview: ${path.resolve(out)} (${width} x ${height})`);
 }
 
-async function writeCrops(manifest, force) {
-    const outDir = path.resolve(ROOT, manifest.outDir);
-    const fileFor = (s) => path.join(outDir, `${manifest.notebook}_${String(s.n).padStart(2, '0')}.png`);
+const cropFile = (manifest, s) =>
+    path.join(path.resolve(ROOT, manifest.outDir), `${manifest.notebook}_${String(s.n).padStart(2, '0')}.png`);
+
+/** Write the wanted crops of one scan. Runs in a child process. */
+async function writeScan(manifest, scan, wanted) {
+    const img = await loadScan(path.resolve(manifest.scanDir, scan));
+    const sheets = manifest.sheets.filter((s) => s.scan === scan).sort((a, b) => a.n - b.n);
+    const lid = lidColour(img, sheets, img.dpi);
+    for (const sheet of sheets) {
+        if (sheet.skip || !wanted(sheet)) continue;
+        const crop = await cropSheet(img, sheet, sheets, manifest.canvas, lid, 1);
+        const file = cropFile(manifest, sheet);
+        const info = await fromRaw(crop)
+            .withIccProfile('srgb')
+            .withMetadata({ density: img.dpi })
+            .png({ compressionLevel: 9 })
+            .toFile(file);
+        console.log(`${file}  ${info.width} x ${info.height}  ${(info.size / 1e6).toFixed(1)} MB`);
+    }
+}
+
+async function writeCrops(opts, manifest, wanted) {
+    const targets = manifest.sheets.filter((s) => !s.skip && wanted(s));
+    if (!targets.length) fail('Nothing to write: no sheet has those numbers.');
 
     // Check everything first, so a refusal leaves nothing half-written.
-    const existing = manifest.sheets.filter((s) => !s.skip && fs.existsSync(fileFor(s))).map(fileFor);
-    if (existing.length && !force) {
-        fail(`Refusing to overwrite (use --force):\n  ${existing.join('\n  ')}`);
+    const existing = targets.map((s) => cropFile(manifest, s)).filter((f) => fs.existsSync(f));
+    if (existing.length && !opts.force) {
+        fail(`Refusing to overwrite (use --force, or --only for the new numbers):\n  ${existing.join('\n  ')}`);
     }
-    fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(path.resolve(ROOT, manifest.outDir), { recursive: true });
 
-    await eachScan(manifest, async (img, sheets) => {
-        const lid = lidColour(img, sheets, img.dpi);
-        for (const sheet of sheets) {
-            if (sheet.skip) continue;
-            const crop = await cropSheet(img, sheet, sheets, manifest.canvas, lid, 1);
-            const file = fileFor(sheet);
-            const info = await fromRaw(crop)
-                .withIccProfile('srgb')
-                .withMetadata({ density: img.dpi })
-                .png({ compressionLevel: 9 })
-                .toFile(file);
-            console.log(`${file}  ${info.width} x ${info.height}  ${(info.size / 1e6).toFixed(1)} MB`);
-        }
+    const scans = scansOf(manifest, (s) => targets.includes(s));
+    await pool(scans, opts.jobs, async (scan) => {
+        const only = opts.onlyText ? ['--only', opts.onlyText] : [];
+        await runSelf([opts.manifest, '--child-write', scan, ...only], 'inherit');
     });
+    console.log(`Wrote ${targets.length} crop(s) from ${scans.length} scan(s).`);
+}
+
+// ---------------------------------------------------------------- processes
+
+/** Run this script again as a child; resolves with its stdout (when piped). */
+function runSelf(args, stdout) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [SELF, ...args], { stdio: ['ignore', stdout, 'inherit'] });
+        let out = '';
+        child.stdout?.on('data', (chunk) => (out += chunk));
+        child.on('error', reject);
+        child.on('close', (code) =>
+            code === 0 ? resolve(out) : reject(new Error(`crop-scans ${args.join(' ')} exited with ${code}`))
+        );
+    });
+}
+
+/** Map `fn` over `items`, at most `limit` at a time, keeping their order. */
+async function pool(items, limit, fn) {
+    const results = new Array(items.length);
+    let next = 0;
+    const worker = async () => {
+        while (next < items.length) {
+            const i = next++;
+            results[i] = await fn(items[i]);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return results;
 }
 
 // ---------------------------------------------------------------- main
 
 const opts = parseArgs(process.argv.slice(2));
+
+// Child of --detect: one scan in, its sheets out as JSON. No manifest involved.
+if (opts.childDetect) {
+    const img = await loadScan(opts.childDetect);
+    const found = await detectSheets(img);
+    process.stdout.write(JSON.stringify({ dpi: img.dpi, width: img.width, height: img.height, found }));
+    process.exit(0);
+}
+
 const manifest = readManifest(opts);
+const wanted = (s) => !opts.only || opts.only.has(s.n);
+
+// Child of --write: the parent has already checked for files in the way.
+if (opts.childWrite) {
+    validate(manifest, true);
+    await writeScan(manifest, opts.childWrite, wanted);
+    process.exit(0);
+}
+
 validate(manifest, !opts.detect);
 
 if (opts.detect) {
@@ -783,23 +959,36 @@ if (opts.detect) {
         if (name.startsWith('..')) fail(`${s} is not inside scanDir (${manifest.scanDir}).`);
         return name;
     });
-    const scans = [...new Set([...manifest.sheets.map((s) => s.scan), ...named])].sort(naturally);
+    // Named scans only: re-detecting the others would undo hand-set positions.
+    const scans = [...new Set(named.length ? named : manifest.sheets.map((s) => s.scan))].sort(naturally);
     if (!scans.length) fail('Nothing to detect: name a scan on the command line.');
     for (const scan of scans) {
-        const img = await loadScan(path.resolve(manifest.scanDir, scan));
+        if (!fs.existsSync(path.resolve(manifest.scanDir, scan))) fail(`Scan not found: ${path.resolve(manifest.scanDir, scan)}`);
+    }
+
+    const results = await pool(scans, opts.jobs, async (scan) =>
+        JSON.parse(await runSelf(['--child-detect', path.resolve(manifest.scanDir, scan)], 'pipe'))
+    );
+
+    let mismatches = 0;
+    scans.forEach((scan, i) => {
+        const img = results[i];
         manifest.canvas ??= {
             width: Math.round(CANVAS_IN.width * img.dpi),
             height: Math.round(CANVAS_IN.height * img.dpi)
         };
-        const found = await detectSheets(img);
-        console.log(`${scan}: ${found.length} sheet(s) at ${img.dpi} DPI`);
-        mergeSheets(manifest, scan, found, img.dpi);
-    }
+        console.log(`${scan}: ${img.found.length} sheet(s) at ${img.dpi} DPI`);
+        if (!mergeSheets(manifest, scan, img.found, img)) mismatches++;
+    });
     manifest.sheets.sort((a, b) => a.n - b.n);
     saveManifest(opts.manifest, manifest);
     console.log(`Manifest: ${path.resolve(opts.manifest)}`);
     validate(manifest, true);
+    if (mismatches) {
+        console.warn(`\n${mismatches} scan(s) do not hold the number of sheets their file name says. Fix the manifest before writing.`);
+        process.exitCode = 2;
+    }
 }
 
-if (opts.preview) await writePreview(manifest, opts.preview);
-if (opts.write) await writeCrops(manifest, opts.force);
+if (opts.preview) await writePreview(manifest, opts.preview, wanted);
+if (opts.write) await writeCrops(opts, manifest, wanted);

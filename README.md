@@ -244,6 +244,8 @@ npm run upload-masters -- --notebook negro_7  # 6. (optional) PNG masters: free 
 npm run set-digital-price -- --notebook negro_7 10  # 7. (optional) the digital file: paid, $10 CAD (use 0 to make it free, by email)
 ```
 
+For memo-pad scans, the `/add-scans <folder>` skill (`.claude/skills/add-scans/SKILL.md`) runs all of this in a Claude Code session, from cropping to the live site, and stops for your yes before anything is published.
+
 Steps 3–7 hit the dev database by default; repeat with the `:prod` wrappers to publish. Flags, safety notes, and per-script details in [Data-pipeline scripts](#data-pipeline-scripts) below.
 
 ## Data-pipeline scripts
@@ -263,6 +265,8 @@ New music:  scrape → enrich (Tidal) → enrich:spotify → enrich:apple
 | Script | Wrappers | Writes to |
 |---|---|---|
 | `crop-scans.js` | *none: run with `node`* | filesystem only |
+| `make-og.js` | *none: run with `node`* | `static/og/<notebook>.jpg` |
+| `check-notebook.js` | `check-notebook`, `check-notebook:prod` | nothing (read-only) |
 | `rename.js` | `rename`, `rename:apply` | filesystem only |
 | `upload.js` | `upload`, `upload:prod` | Storage `drawings` bucket |
 | `upload-masters.js` | `upload-masters`, `upload-masters:prod` | R2 `drawings-masters` / `drawings-masters-dev` (private, by `DB_LABEL`), `drawings.digital_object_path` |
@@ -285,11 +289,40 @@ node scripts/crop-scans.js scratch/260909.json /path/to/scans/260909_1-4.png --d
 # 2. after fixing anything by hand, check again, then write
 node scripts/crop-scans.js scratch/260909.json --preview scratch/preview.jpg
 node scripts/crop-scans.js scratch/260909.json --write
+# adding scans to a notebook that is already cropped: name only the new scans
+node scripts/crop-scans.js scripts/crops/261130.json 261130_32-35.png --detect --preview scratch/new.jpg --only 32-35
+node scripts/crop-scans.js scripts/crops/261130.json --write --only 32-35
 ```
 
 A new manifest takes its `notebook` from the file name, `scanDir` from the first scan, `outDir` = `src/lib/assets/drawings/{notebook}` and a 3.2 × 5.2 in canvas (3840 × 6240 px at 1200 DPI). Per sheet it holds `n` (drawing number), `scan`, `cx` / `cy` (centre of the paper, scan pixels), `angle` (degrees clockwise that squares the ruled lines), and optionally `turn` (90 / 180 / 270, a clockwise quarter-turn for sheets scanned sideways or upside down) and `skip: true` (on the scan but not in the notebook).
 
-`--detect` is a proposal and never writes a PNG: always check the preview, which frames each crop at the canvas border. It finds sheets by their ruled lines, so it expects lined paper, and it numbers them in reading order. Re-running it updates `cx` / `cy` / `angle` and keeps your `n`, `turn` and `skip`; it does overwrite hand-nudged positions. `--write` refuses to replace existing files unless `--force`.
+`--detect` is a proposal and never writes a PNG: always check the preview, which frames each crop at the canvas border. It finds sheets by their ruled lines, so it expects lined paper. It detects the scans named on the command line, or every scan in the manifest when none is named. Re-detecting a scan updates `cx` / `cy` / `angle` and keeps your `n`, `turn` and `skip`; it does overwrite hand-nudged positions, which is why adding scans names only the new ones. `--write` refuses to replace existing files unless `--force`.
+
+**Numbering.** A scan named `<notebook>_<a>-<b>.png` (or `_<a>.png`) holds drawings *a* to *b* in reading order: top left, top right, bottom left, bottom right. A scan that turns out to hold a different number of sheets prints `COUNT MISMATCH` and the run exits 2 (the manifest is still saved). With four to a scan and one missed, the others are numbered by the quarter of the scan they lie in, so only the missing sheet has to be added by hand. A name that is already taken by another scan's sheets stops the run before anything is saved. Scans with other names get the lowest unused numbers.
+
+`--only 32-35` (or `15`, or `1-4,15`) limits `--preview` and `--write` to those drawing numbers. `--jobs <n>` sets how many scans `--detect` and `--write` handle at once (default 4; each holds a whole scan in memory, about 400 MB at 1200 DPI).
+
+### `make-og.js` — a notebook's link-preview image
+
+```sh
+node scripts/make-og.js 261130_23          # writes static/og/261130.jpg
+node scripts/make-og.js 261130_07 --force  # replace it
+```
+
+The whole sheet, 630 px tall, centred on a white 1200 × 630 canvas, as a progressive JPG. Filesystem only; the image goes live with the next deploy of `main`.
+
+### `check-notebook.js` — is a notebook fully published?
+
+Read-only. Compares the notebook's files on disk, its `drawings` rows and the public images in Storage (same byte size), and optionally the page.
+
+```sh
+npm run check-notebook -- --notebook 261130 --price 20 --digital 10
+npm run check-notebook -- --notebook 261130 --only 32-35 --price 20 --digital 10   # prices checked for the new ones only
+npm run check-notebook -- --notebook 261130 --site http://localhost:5173
+npm run check-notebook:prod -- --notebook 261130 --site https://iansebelius.com
+```
+
+`--price` / `--digital` assert the price (and Stripe price id, and master path) of every drawing in scope; sold drawings are exempt from `--price`. `--site` fetches `/drawing/<notebook>`: it must load, show every drawing, serve `/og/<notebook>.jpg`, and carry no master path in its HTML or `__data.json`. It does not check that the R2 objects exist (`upload-masters --verify` does). Exits 1 on any problem.
 
 ### `rename.js` — migrate filenames to the current convention
 
