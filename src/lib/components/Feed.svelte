@@ -21,8 +21,9 @@
         mode?: 'notebook' | 'all';
         // When set, closing (Esc / the back button) calls this instead of
         // navigating away — the All Drawings grid uses it to return in-place
-        // to the grid rather than reloading /drawing.
-        onClose?: () => void;
+        // to the grid rather than reloading /drawing. It receives the index of
+        // the slide on screen, so the grid can bring that tile into view.
+        onClose?: (index: number) => void;
     }
 
     let { images, products, startIndex, notebookSlug, mode = 'notebook', onClose }: Props = $props();
@@ -187,7 +188,7 @@
     }
 
     function close() {
-        if (onClose) { onClose(); return; }
+        if (onClose) { onClose(currentIndex); return; }
         goto(mode === 'all' ? '/drawing' : '/drawing/' + notebookSlug);
     }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import Feed from '$lib/components/Feed.svelte';
     import Gallery from '$lib/components/Gallery.svelte';
     import Seo from '$lib/components/Seo.svelte';
@@ -35,6 +36,33 @@
         viewerOpen.set(openIndex !== null);
         return () => viewerOpen.set(false);
     });
+
+    // Opening the viewer unmounts the grid, which collapses the page and loses
+    // the window's scroll position, so it's saved here and put back on close.
+    let gridScrollY = 0;
+    let openedIndex = 0;
+
+    function openViewer(index: number) {
+        gridScrollY = window.scrollY;
+        openedIndex = index;
+        openIndex = index;
+    }
+
+    // Back to where the visitor was, unless they moved on to a drawing whose
+    // tile isn't fully on screen there: then centre that tile instead.
+    async function closeViewer(index: number) {
+        openIndex = null;
+        await tick(); // the grid and the nav are back in the layout
+        window.scrollTo({ top: gridScrollY, behavior: 'instant' });
+        if (index === openedIndex) return;
+        const tile = document.querySelector(`[data-tile="${index}"]`);
+        if (!tile) return;
+        const { top, bottom } = tile.getBoundingClientRect();
+        const navHeight = document.querySelector('nav')?.offsetHeight ?? 0;
+        if (top < navHeight || bottom > window.innerHeight) {
+            tile.scrollIntoView({ block: 'center', behavior: 'instant' });
+        }
+    }
 
     function pickShuffle() {
         // Pressing Shuffle while it's already active re-randomises, so the
@@ -117,7 +145,7 @@
         startIndex={openIndex}
         notebookSlug=""
         mode="all"
-        onClose={() => (openIndex = null)}
+        onClose={closeViewer}
     />
 {:else}
     <div class="shell pb-20">
@@ -245,7 +273,7 @@
                 {/if}
             </div>
         {:else}
-            <Gallery images={visible} onOpen={(i) => (openIndex = i)} />
+            <Gallery images={visible} onOpen={openViewer} />
         {/if}
     </div>
 {/if}
