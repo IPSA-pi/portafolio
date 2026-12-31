@@ -1,5 +1,6 @@
 import { getSupabase } from '$lib/server/supabase';
 import { STALE_RESERVATION_MS } from '$lib/server/reservations';
+import { variantUrl } from '$lib/server/loadNotebook';
 import { shippingOptionById } from '$lib/shipping';
 import type { PageServerLoad } from './$types';
 
@@ -53,6 +54,9 @@ export type RecentOrder = {
     emailNotSent: boolean;
 };
 
+// The public gallery variants of a drawing named on this page.
+export type DrawingPreview = { sm: string; md: string; lg: string };
+
 export type FreeClaim = {
     id: string;
     createdAt: string;
@@ -77,7 +81,7 @@ export const load: PageServerLoad = async () => {
                 .limit(2000),
             supabase
                 .from('drawings')
-                .select('slug, notebook, price_cents, sold, reserved, reserved_at'),
+                .select('slug, notebook, storage_url, price_cents, sold, reserved, reserved_at'),
         ]);
 
         const orders = ordersRes.data ?? [];
@@ -170,6 +174,22 @@ export const load: PageServerLoad = async () => {
                 slug: o.drawing_slug,
             }));
 
+        // Preview images, only for the slugs listed above. A slug whose drawing
+        // row is gone has no entry, and the page shows it as plain text.
+        const shownSlugs = new Set([
+            ...recentOrders.flatMap((o) => o.slugs),
+            ...freeClaims.map((c) => c.slug),
+        ]);
+        const previews: Record<string, DrawingPreview> = {};
+        for (const d of drawings) {
+            if (!d.storage_url || !shownSlugs.has(d.slug)) continue;
+            previews[d.slug] = {
+                sm: variantUrl(d.storage_url, 'sm'),
+                md: variantUrl(d.storage_url, 'md'),
+                lg: variantUrl(d.storage_url, 'lg'),
+            };
+        }
+
         // ── Inventory, per notebook ──────────────────────────────────────
         const byNotebook = new Map<string, NotebookRow>();
         const totals: Omit<NotebookRow, 'notebook'> = {
@@ -230,6 +250,7 @@ export const load: PageServerLoad = async () => {
             totals,
             recentOrders,
             freeClaims,
+            previews,
             inventory,
             csv,
             ok: !ordersRes.error && !drawingsRes.error,
@@ -252,6 +273,7 @@ export const load: PageServerLoad = async () => {
             totals: { total: 0, sold: 0, forSale: 0, reserved: 0, unlisted: 0 },
             recentOrders: [] as RecentOrder[],
             freeClaims: [] as FreeClaim[],
+            previews: {} as Record<string, DrawingPreview>,
             inventory: [] as NotebookRow[],
             csv: '',
             ok: false,

@@ -33,6 +33,34 @@
         }
     }
 
+    // Hover (or keyboard-focus) thumbnail. One for the page, `fixed` and placed
+    // from the slug's own rect, so no card can clip it. Sizes match the
+    // h-64 w-40 box in the markup.
+    const TIP_W = 160;
+    const TIP_H = 256;
+    const TIP_GAP = 8;
+    let tip = $state<{ slug: string; left: number; top: number } | null>(null);
+
+    function showTip(slug: string, el: HTMLElement) {
+        const r = el.getBoundingClientRect();
+        const above = r.top - TIP_H - TIP_GAP;
+        tip = {
+            slug,
+            left: Math.max(TIP_GAP, Math.min(r.left, document.documentElement.clientWidth - TIP_W - TIP_GAP)),
+            top: above >= TIP_GAP ? above : r.bottom + TIP_GAP,
+        };
+    }
+
+    // Fullscreen view, one native modal dialog shared by every slug.
+    let viewer = $state<HTMLDialogElement>();
+    let viewing = $state<string | null>(null);
+
+    function openViewer(slug: string) {
+        tip = null;
+        viewing = slug;
+        viewer?.showModal();
+    }
+
     const kpis = $derived(data.kpis);
     const totals = $derived(data.totals);
 
@@ -67,6 +95,29 @@
         <div class="mt-2 font-mono text-2xl tabular-nums text-content">{value}</div>
         {#if sub}<div class="mt-1 text-meta text-content-dim">{sub}</div>{/if}
     </div>
+{/snippet}
+
+<svelte:window onscroll={() => (tip = null)} />
+
+<!-- A drawing's slug: hover shows a thumbnail, click or tap opens it fullscreen.
+     Touch skips the thumbnail. Closing the viewer returns focus here while
+     `viewing` is still set, and that must not bring the thumbnail back. -->
+{#snippet drawingName(slug: string, look: string)}
+    {#if data.previews[slug]}
+        <button
+            type="button"
+            onclick={() => openViewer(slug)}
+            onpointerenter={(e) => { if (e.pointerType === 'mouse') showTip(slug, e.currentTarget); }}
+            onpointerleave={() => (tip = null)}
+            onfocus={(e) => { if (!viewing && e.currentTarget.matches(':focus-visible')) showTip(slug, e.currentTarget); }}
+            onblur={() => (tip = null)}
+            aria-label="View {slug} fullscreen"
+            aria-haspopup="dialog"
+            class="{look} cursor-pointer underline decoration-line/30 underline-offset-2 transition-colors hover:border-signal hover:text-signal [@media(pointer:coarse)]:py-2"
+        >{slug}</button>
+    {:else}
+        <span class={look}>{slug}</span>
+    {/if}
 {/snippet}
 
 <!-- No page background of its own: the layout's <main> already paints
@@ -195,7 +246,7 @@
                         </div>
                         <div class="mt-2 flex flex-wrap gap-1">
                             {#each o.slugs as slug (slug)}
-                                <span class="border border-line/12 px-1.5 py-0.5 font-mono text-xs text-content-dim">{slug}</span>
+                                {@render drawingName(slug, 'border border-line/12 px-1.5 py-0.5 font-mono text-xs text-content-dim')}
                             {/each}
                         </div>
                         {#if o.address && !o.digital && !o.free}
@@ -259,7 +310,7 @@
                         <li class="flex items-baseline gap-3 border-b border-line/5 px-3 py-2 last:border-0">
                             <span class="shrink-0 text-content-dim">{formatDate(c.createdAt)}</span>
                             <span class="min-w-0 flex-1 truncate text-content">{c.email ?? '—'}</span>
-                            <span class="shrink-0 font-mono text-xs text-content-dim">{c.slug}</span>
+                            {@render drawingName(c.slug, 'shrink-0 font-mono text-xs text-content-dim')}
                         </li>
                     {/each}
                 </ul>
@@ -267,3 +318,48 @@
         {/if}
     </div>
 </div>
+
+{#if tip}
+    <div
+        aria-hidden="true"
+        class="pointer-events-none fixed z-50 h-64 w-40 border border-line/15 bg-surface-raised p-1 shadow-lg"
+        style="left: {tip.left}px; top: {tip.top}px"
+    >
+        {#key tip.slug}
+            <img src={data.previews[tip.slug]?.sm} alt="" class="h-full w-full object-contain" />
+        {/key}
+    </div>
+{/if}
+
+<!-- Native modal: focus trap, Esc and the Android back gesture close it. The
+     button covers the screen, so a click anywhere closes it too. -->
+<dialog
+    bind:this={viewer}
+    onclose={() => (viewing = null)}
+    aria-label={viewing ?? 'Drawing'}
+    class="m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-black p-0 text-white"
+>
+    {#if viewing && data.previews[viewing]}
+        {@const image = data.previews[viewing]}
+        <button
+            type="button"
+            onclick={() => viewer?.close()}
+            aria-label="Close"
+            class="flex h-full w-full cursor-zoom-out flex-col items-center gap-3 p-4"
+        >
+            <span class="flex w-full shrink-0 items-center justify-between font-mono text-label uppercase text-white/70">
+                {viewing}
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-6 w-6" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </span>
+            <img
+                src={image.lg}
+                srcset="{image.md} 1024w, {image.lg} 1920w"
+                sizes="100vw"
+                alt={viewing}
+                class="min-h-0 w-full flex-1 object-contain"
+            />
+        </button>
+    {/if}
+</dialog>
