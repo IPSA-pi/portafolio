@@ -8,6 +8,7 @@
     import { artworkTitle, artworkAlt, type ArtworkImage } from '$lib/utils/artwork';
     import { formatPrice } from '$lib/utils/formatPrice';
     import { formatNotebook } from '$lib/utils/formatNotebook';
+    import { RAIL_QUERY } from '$lib/viewerRail';
 
     interface Props {
         images: ArtworkImage[];
@@ -153,10 +154,11 @@
         }
     }
 
-    // The artwork never sits under the controls. Below `lg` the controls are
+    // The artwork never sits under the controls. By default the controls are
     // a bar along the bottom and every slide's image is fitted into the
-    // viewport minus `barReserve`; from `lg` up they're a rail down the
-    // right-hand side (`RAIL_WIDTH`) and the image gets the full height.
+    // viewport minus `barReserve`; on large screens and on a phone held
+    // sideways (the `rail` screen in tailwind.config.ts) they're a rail down
+    // the right-hand side and the image gets the full height.
     //
     // The bar's own height changes from slide to slide (two offers, one, sold,
     // none), and letting the frame follow it would resize the artwork on every
@@ -164,18 +166,18 @@
     // viewport width — and the bar hangs from the top of that space, which
     // keeps the title at the same spot under every drawing.
     //
-    // Must match Tailwind's `lg` breakpoint and the rail's `lg:w-[25rem]` /
-    // the scroll container's `lg:[--rail-w:25rem]`.
-    const RAIL_MIN_WIDTH = 1024;
+    // The width comes from the bar itself, not the window, so it is always
+    // measured together with the height. Turning a phone changes both, and a
+    // new width paired with the old layout's height would be reserved for good.
     let barHeight = $state(0);
-    let viewportWidth = $state(0);
+    let barWidth = $state(0);
     let barReserve = $state(0);
     let reservedAtWidth = 0;
     $effect(() => {
         const h = barHeight;
-        const w = viewportWidth;
+        const w = barWidth;
         untrack(() => {
-            if (w >= RAIL_MIN_WIDTH) {
+            if (window.matchMedia(RAIL_QUERY).matches) {
                 // The rail is full-height; it reserves width, not height.
                 reservedAtWidth = w;
                 barReserve = 0;
@@ -449,10 +451,10 @@
     );
 </script>
 
-<svelte:window onkeydown={handleKeydown} bind:innerWidth={viewportWidth} />
+<svelte:window onkeydown={handleKeydown} />
 
 <!-- Close button — outside scroll container, dark bg so it's visible against
-     any image. Above the controls (z-[55]): from lg up the rail covers this
+     any image. Above the controls (z-[55]): the rail covers this
      corner and would otherwise take the click. -->
 <button
     onclick={close}
@@ -482,10 +484,11 @@
 <!-- Scroll feed: vertical for the all-drawings feed, horizontal for a notebook lightbox -->
 <!-- --frame-py is the frame's top + bottom padding below: on a phone the top
      clears the close button (top-4 + its 2.5rem) so the artwork's corner never
-     sits under it; from lg up it's an even 1.5rem all round. -->
+     sits under it; beside the rail it's even, 1.5rem (0.5rem on a phone held
+     sideways, where height is scarce). -->
 <div
     bind:this={container}
-    class="fixed inset-0 z-40 bg-black scrollbar-none snap-mandatory [--rail-w:0px] [--frame-py:4.25rem] lg:[--rail-w:25rem] lg:[--frame-py:3rem] {vertical ? 'overflow-y-scroll snap-y' : 'flex overflow-x-scroll overflow-y-hidden snap-x'}"
+    class="fixed inset-0 z-40 bg-black scrollbar-none snap-mandatory [--rail-w:0px] [--frame-py:4.25rem] rail:[--rail-w:25rem] rail:[--frame-py:3rem] rail-phone:[--rail-w:18rem] rail-phone:[--frame-py:1rem] {vertical ? 'overflow-y-scroll snap-y' : 'flex overflow-x-scroll overflow-y-hidden snap-x'}"
     style="-webkit-overflow-scrolling: touch; --bar-h: {barReserve}px;"
 >
     {#each images as image, i}
@@ -508,7 +511,7 @@
             <!-- Image: centred in the frame, rotatable. The whole frame takes
                  the zoom gestures, so a pinch can start beside the artwork. -->
             <div
-                class="absolute left-0 top-0 right-[var(--rail-w)] bottom-[var(--bar-h)] flex items-center justify-center overflow-hidden pt-14 pb-3 lg:py-6"
+                class="absolute left-0 top-0 right-[var(--rail-w)] bottom-[var(--bar-h)] flex items-center justify-center overflow-hidden pt-14 pb-3 rail:py-6 rail-phone:py-2"
                 style={frameStyle}
                 role="presentation"
                 onpointerdown={onPointerDown}
@@ -557,7 +560,7 @@
      slides reserve this space — see `barReserve`). Driven by the current
      slide. One element, two layouts:
 
-     Below lg it's a bar along the bottom, pinned by its top edge to the start
+     By default it's a bar along the bottom, pinned by its top edge to the start
      of the reserved space so a shorter bar leaves its spare room below, not
      above. Below sm it wraps: rotate + title share the first row and the
      offers take full-width rows under it (rotate + cart + Buy in one row left
@@ -565,18 +568,20 @@
      its own centred row above the buttons instead. From sm up it's a single
      row.
 
-     From lg up it's a rail down the right-hand side — a wall label beside the
+     On large screens, and on a phone held sideways (`rail` / `rail-phone` in
+     tailwind.config.ts), it's a rail down the right-hand side — a wall label beside the
      work: the toolbar at the top, title and offers vertically centred — and
      the artwork gets the full viewport height. -->
 <div
     bind:clientHeight={barHeight}
-    class="fixed inset-x-0 z-50 flex flex-wrap content-start items-center gap-x-3 gap-y-3 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 sm:flex-nowrap sm:items-start lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[25rem] lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-y-auto lg:px-7 lg:pb-8 lg:pt-20 {barReserve ? 'top-[var(--bar-top)]' : 'bottom-0'}"
+    bind:clientWidth={barWidth}
+    class="fixed inset-x-0 z-50 flex flex-wrap content-start items-center gap-x-3 gap-y-3 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 sm:flex-nowrap sm:items-start rail:inset-y-0 rail:left-auto rail:right-0 rail:w-[25rem] rail:flex-col rail:flex-nowrap rail:items-stretch rail:gap-0 rail:overflow-y-auto rail:px-7 rail:pb-8 rail:pt-20 rail-phone:w-[18rem] rail-phone:px-4 rail-phone:pb-4 rail-phone:pt-16 {barReserve ? 'top-[var(--bar-top)]' : 'bottom-0'}"
     style="--bar-top: calc(100dvh - {barReserve}px);"
 >
-    <!-- Toolbar: rotate · rotate · zoom. `contents` below lg so the buttons
+    <!-- Toolbar: rotate · rotate · zoom. `contents` in the bar so the buttons
          wrap with the rest of the bar; in the rail it's its own row, pinned
          to the top. -->
-    <div class="contents lg:absolute lg:left-7 lg:top-4 lg:flex lg:gap-3">
+    <div class="contents rail:absolute rail:left-7 rail:top-4 rail:flex rail:gap-3">
         <!-- Rotate left (counter-clockwise, −90°). A near-full circle with the arrow
              head sitting on its rim reads as "spin", where the old hooked arrow
              read as undo/redo. -->
@@ -630,8 +635,8 @@
          this and the offers block centre the pair in the rail; on a short
          window they collapse so nothing is pushed out of reach. -->
     {#if currentImage}
-        <div class="min-w-0 select-none pointer-events-none sm:order-none sm:basis-auto sm:flex-1 sm:text-center lg:mt-auto lg:flex-none lg:text-left {isAdmin ? 'order-first basis-full text-center' : 'flex-1'}">
-            <p class="truncate font-body text-white lg:whitespace-normal lg:text-title">
+        <div class="min-w-0 select-none pointer-events-none sm:order-none sm:basis-auto sm:flex-1 sm:text-center rail:mt-auto rail:flex-none rail:basis-auto rail:text-left {isAdmin ? 'order-first basis-full text-center' : 'flex-1'}">
+            <p class="truncate font-body text-white rail:whitespace-normal rail:text-title">
                 {artworkTitle(currentImage, currentImage.slug)}
             </p>
             <!-- All Drawings mixes every notebook, so say which one this page
@@ -643,7 +648,7 @@
             {#if mode === 'all' && currentImage.notebook}
                 <a
                     href="/drawing/{currentImage.notebook}"
-                    class="pointer-events-auto mt-1 inline-block font-mono text-label uppercase text-white/55 transition-colors hover:text-accent focus-visible:text-accent lg:mt-2"
+                    class="pointer-events-auto mt-1 inline-block font-mono text-label uppercase text-white/55 transition-colors hover:text-accent focus-visible:text-accent rail:mt-2"
                 >
                     Part of {formatNotebook(currentImage.notebook)} →
                 </a>
@@ -656,7 +661,7 @@
          the full width under the rotate + title row; from sm up they shrink to fit at the right of the
          single row; in the rail they sit under the title behind a hairline. -->
     {#if currentImage && currentProduct && !isAdmin}
-        <div class="basis-full sm:w-auto sm:max-w-[23rem] sm:flex-none sm:basis-auto lg:mb-auto lg:mt-6 lg:w-auto lg:max-w-none lg:border-t lg:border-white/10 lg:pt-5">
+        <div class="basis-full sm:w-auto sm:max-w-[23rem] sm:flex-none sm:basis-auto rail:mb-auto rail:basis-auto rail:mt-6 rail:w-auto rail:max-w-none rail:border-t rail:border-white/10 rail:pt-5">
             <!-- The cart button rides in as `leading` so it sits beside Buy,
                  inside the original's row. It belongs to the original, so it
                  only renders when the original is purchasable. -->
@@ -712,7 +717,7 @@
              before you take cash for the same drawing. That label goes *above*
              the button — stacked it costs no horizontal room, so the title keeps
              room to truncate into instead of collapsing to nothing. -->
-        <div class="ml-auto flex-none flex flex-col items-end gap-1 sm:ml-0 lg:mb-auto lg:mt-6 lg:items-start lg:gap-2" style="min-width: 2.75rem;">
+        <div class="ml-auto flex-none flex flex-col items-end gap-1 sm:ml-0 rail:ml-0 rail:mb-auto rail:mt-6 rail:items-start rail:gap-2" style="min-width: 2.75rem;">
             {#if isAdmin && currentProduct && originalPrice !== null && !currentProduct.sold}
                 <!-- Same state language as PurchaseButton's compact variant:
                      available carries phosphor, on-hold withholds it. Sold needs no
