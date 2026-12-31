@@ -31,6 +31,7 @@
 		<div
 			role="button"
 			tabindex="0"
+			data-tile={index}
 			class="relative block aspect-[3/5] w-full cursor-pointer overflow-hidden border-0 bg-surface-raised p-0"
 			onclick={() => openTile(index)}
 			onkeydown={(e) => {
