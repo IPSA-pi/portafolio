@@ -40,7 +40,7 @@
                     <li>Creating derivative works based on any artwork sold through this store.</li>
                 </ul>
                 <p class="mt-3 font-body text-body text-content">
-                    Section 5 grants a narrow exception to the first item for digital copies, whether included with an original, bought on their own, or offered free: you may print a digital copy for personal use and share the image on personal social media with credit. The remaining prohibitions apply to digital copies exactly as they do to originals.
+                    Section 5 grants a narrow exception to the first item for digital copies, whether included with an original, bought on their own, or offered free: you may print a digital copy for personal use or as a gift, and share the image on personal social media with credit. The remaining prohibitions apply to digital copies exactly as they do to originals.
                 </p>
             </div>
 
