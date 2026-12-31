@@ -1,5 +1,6 @@
 import type { Config } from "tailwindcss";
 import typography from "@tailwindcss/typography";
+import { RAIL_PHONE_QUERY, RAIL_QUERY } from "./src/lib/viewerRail";
 
 /** Semantic token backed by a CSS custom property in app.css, with Tailwind's
  *  opacity modifier (`text-content/60`) still working. */
@@ -11,6 +12,13 @@ export default {
 
   theme: {
     extend: {
+      // The drawing viewer's side rail (Feed.svelte). Listed after the default
+      // screens, so these win over `sm:`; `rail-phone` wins over `rail`.
+      screens: {
+        'rail': { raw: RAIL_QUERY },
+        'rail-phone': { raw: RAIL_PHONE_QUERY },
+      },
+
       fontFamily: {
         // UI default: technical grotesk. Carries the machine half of the site.
         sans: ['"Space Grotesk Variable"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
