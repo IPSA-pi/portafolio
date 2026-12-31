@@ -33,16 +33,25 @@
 
   // ── Time update ────────────────────────────────────────────────────────────
   let now = $state(new Date());
-  let timer: ReturnType<typeof setInterval>;
 
   const baseInterval: Record<MsPrecision, number> = { ms: 16, cs: 10, ds: 100, none: 1000 };
 
   const effectiveInterval = $derived(baseInterval[msPrecision]);
 
   $effect(() => {
-    clearInterval(timer);
-    timer = setInterval(() => { now = new Date(); }, effectiveInterval);
-    return () => clearInterval(timer);
+    // Re-aim every tick at the next wall-clock boundary. A plain setInterval
+    // starts at whatever moment the page loads, so it runs up to a full second
+    // late, and its drift skips seconds.
+    const interval = effectiveInterval;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      // Local on purpose: reading `now` here would make the effect depend on it.
+      const d = new Date();
+      now = d;
+      timer = setTimeout(tick, interval - (d.getTime() % interval));
+    };
+    tick();
+    return () => clearTimeout(timer);
   });
 
   // ── Shared unit data ────────────────────────────────────────────────────────
